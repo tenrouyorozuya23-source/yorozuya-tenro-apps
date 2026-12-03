@@ -1843,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-cancel-R026";
+var CODE_REVISION = "2026-12-03-offer-ss-R053";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2010,6 +2010,8 @@ var MIGRATIONS = [
       }
       Logger.log("⚠️ R-026 が見つかりません");
     } },
+  // 12/4 18:30：R-026 のキャンセル（12/3）で SS席が1席空いたため、SS→S に移っていただいた R-053 様へご案内の下書き
+  { id: "2026-12-03-offer-ss-R053",                run: function(){ offerSsSeatDraft("R-053"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
