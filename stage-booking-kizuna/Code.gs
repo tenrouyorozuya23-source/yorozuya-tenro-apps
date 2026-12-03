@@ -1794,7 +1794,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-register-no-preorder";
+var CODE_REVISION = "2026-12-03-checkin-people";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -5094,23 +5094,18 @@ function getCheckinData() {
     var h = String(resHdrs[i]);
     if (h.indexOf("公演") !== -1)   col.show   = i;
     if (h === "ステータス")          col.status = i;
+    if (h === "枚数")                col.count  = i;
   }
 
-  // 公演ごとの予約数を集計
-  var countByShow = {};
-  for (var i = 1; i < resData.length; i++) {
-    var showDt = String(resData[i][col.show] || "").trim();
-    var status = String(resData[i][col.status] || "");
-    if (!showDt || !countsAsSeat(status)) continue;
-    countByShow[showDt] = (countByShow[showDt] || 0) + 1;
-  }
-
+  // 公演ごとの予約人数（枚数の合計）と件数を集計（受付アプリは人数で統一）
   var shows = CONFIG.shows.map(function(s) {
-    return {
-      dt:       s.dt,
-      cap:      s.cap,
-      reserved: countByShow[s.dt] || 0
-    };
+    var people = 0, count = 0;
+    for (var i = 1; i < resData.length; i++) {
+      if (!sameShow(resData[i][col.show], s.dt) || !countsAsSeat(resData[i][col.status])) continue;
+      people += col.count !== undefined ? toSeatCount(resData[i][col.count]) : 1;
+      count++;
+    }
+    return { dt: s.dt, cap: s.cap, reserved: people, reservedCount: count };
   });
 
   return { shows: shows };

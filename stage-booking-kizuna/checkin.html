@@ -227,7 +227,8 @@ var state = {
   currentShow: null,
   reservations: [],  // [{resNo, name, kana, cast, seats, seatType, status, note, payMethod}]
   sortMode:   "resno",
-  searchQuery: ""
+  searchQuery: "",
+  openPanels: {}     // 詳細を開いている予約番号
 };
 
 // ============================================================
@@ -266,7 +267,7 @@ function renderShowList() {
     html += '<div class="show-card" onclick="selectShow(' + JSON.stringify(show).replace(/"/g,'&quot;') + ')">' +
       '<div>' +
         '<div class="show-dt">' + esc(show.dt) + '</div>' +
-        '<div class="show-meta">定員 ' + show.cap + ' 名 ／ 予約 ' + (show.reserved || 0) + ' 名</div>' +
+        '<div class="show-meta">定員 ' + show.cap + ' 名 ／ 予約 ' + (show.reserved || 0) + ' 名（' + (show.reservedCount || 0) + '件）</div>' +
       '</div>' +
       '<div class="show-arrow">›</div>' +
     '</div>';
@@ -377,7 +378,7 @@ function renderReservations(list, query) {
           '<div class="res-kana">' + esc(r.kana) + '</div>' +
         '</div>' +
         '<div style="text-align:right;flex-shrink:0">' +
-          '<div class="res-seats">' + r.seats + '席</div>' +
+          '<div class="res-seats">' + r.seats + '名</div>' +
           '<span class="res-status ' + stClass + '">' + esc(r.status) + '</span>' +
         '</div>' +
       '</div>' +
@@ -396,16 +397,41 @@ function renderReservations(list, query) {
     '</div>';
   });
   el.innerHTML = html;
+  restoreOpenPanels();
   updateStats();
 }
 
 // ============================================================
 // パネルの開閉
 // ============================================================
+// 開いた詳細は 16 秒間表示し続ける（一覧の再描画・検索欄の入力確定などでも閉じない）。16 秒たったら自動で閉じる
+var PANEL_KEEP_MS = 16000;
+var panelTimers = {};
 function togglePanel(resNo) {
   var panel = document.getElementById("panel-" + resNo);
   if (!panel) return;
-  panel.classList.toggle("open");
+  if (state.openPanels[resNo]) closePanel(resNo);
+  else openPanel(resNo);
+}
+function openPanel(resNo) {
+  state.openPanels[resNo] = true;
+  var panel = document.getElementById("panel-" + resNo);
+  if (panel) panel.classList.add("open");
+  clearTimeout(panelTimers[resNo]);
+  panelTimers[resNo] = setTimeout(function(){ closePanel(resNo); }, PANEL_KEEP_MS);
+}
+function closePanel(resNo) {
+  delete state.openPanels[resNo];
+  clearTimeout(panelTimers[resNo]); delete panelTimers[resNo];
+  var panel = document.getElementById("panel-" + resNo);
+  if (panel) panel.classList.remove("open");
+}
+// 再描画のあと、開いていた詳細を開いたままにする
+function restoreOpenPanels() {
+  Object.keys(state.openPanels).forEach(function(resNo){
+    var panel = document.getElementById("panel-" + resNo);
+    if (panel) panel.classList.add("open");
+  });
 }
 
 // ============================================================
@@ -423,10 +449,8 @@ function checkIn(resNo, payMethod) {
         // ローカル状態を更新
         r.status = "受付済み";
         r.payMethod = payMethod;
+        closePanel(resNo);
         sortAndRender();
-        // パネルを閉じる
-        var panel = document.getElementById("panel-" + resNo);
-        if (panel) panel.classList.remove("open");
         showToast("✅ " + r.name + " さん受付完了！", "success");
       } else {
         showToast("エラー: " + result.error, "error");
@@ -469,12 +493,6 @@ function undoCheckIn(resNo) {
 // ============================================================
 function onSearch(q) {
   state.searchQuery = q;
-  var items = document.querySelectorAll(".res-item");
-  var query = q.trim();
-  items.forEach(function(item) {
-    var panel = item.querySelector(".res-panel");
-    if (panel) panel.classList.remove("open");
-  });
   sortAndRender();
 }
 
