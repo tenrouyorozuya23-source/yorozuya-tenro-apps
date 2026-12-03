@@ -184,19 +184,19 @@ mark{background:#FFF176;color:inherit;border-radius:2px;padding:0 1px}
   <div class="stats-bar" id="statsBar">
     <div class="stat-item">
       <div class="stat-num blue" id="statTotal">0</div>
-      <div class="stat-label">総予約</div>
+      <div class="stat-label">予約人数<br><span id="statTotalCount">0件</span></div>
     </div>
     <div class="stat-item">
       <div class="stat-num green" id="statCheckedIn">0</div>
-      <div class="stat-label">来場済</div>
+      <div class="stat-label">来場済（人）</div>
     </div>
     <div class="stat-item">
       <div class="stat-num red" id="statPending">0</div>
-      <div class="stat-label">未着</div>
+      <div class="stat-label">未着（人）</div>
     </div>
     <div class="stat-item">
       <div class="stat-num gray" id="statSeats">0</div>
-      <div class="stat-label">来場席数</div>
+      <div class="stat-label">来場済（件）</div>
     </div>
   </div>
 
@@ -494,21 +494,23 @@ function matches(r, q) {
 // ============================================================
 // 統計更新
 // ============================================================
+// 人数（＝枚数の合計）を主に表示する。予約件数は1件で2枚以上の予約があるため人数と一致しない
 function updateStats() {
-  var total = 0, checkedIn = 0, checkedSeats = 0;
+  var total = 0, totalSeats = 0, checkedIn = 0, checkedSeats = 0;
   state.reservations.forEach(function(r) {
-    if (r.status === "キャンセル") return;
-    total++;
+    if (r.status === "キャンセル" || r.status === "キャンセル待ち") return;
+    var n = parseInt(r.seats) || 0;
+    total++; totalSeats += n;
     if (r.status === "受付済み") {
       checkedIn++;
-      checkedSeats += parseInt(r.seats) || 0;
+      checkedSeats += n;
     }
   });
-  var pending = total - checkedIn;
-  document.getElementById("statTotal").textContent     = total;
-  document.getElementById("statCheckedIn").textContent = checkedIn;
-  document.getElementById("statPending").textContent   = pending;
-  document.getElementById("statSeats").textContent     = checkedSeats;
+  document.getElementById("statTotal").textContent      = totalSeats;
+  document.getElementById("statTotalCount").textContent = total + "件";
+  document.getElementById("statCheckedIn").textContent  = checkedSeats;
+  document.getElementById("statPending").textContent    = totalSeats - checkedSeats;
+  document.getElementById("statSeats").textContent      = checkedIn;
 }
 
 // ============================================================
