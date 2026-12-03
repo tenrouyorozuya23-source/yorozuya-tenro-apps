@@ -61,7 +61,7 @@ var CONFIG = {
         { name: "三吉織乃",     mail: "" },
         { name: "光藤隆馬",     mail: "" },
         { name: "磐城信治",     mail: "" },
-        { name: "屋冨祖弦貴",   mail: "" },
+        { name: "屋冨祖弦貴",   mail: "", goodsName: "屋冨祖絃貴" },   // 正しくは「絃」。予約の取り扱いキャスト名は既存データに合わせて「弦」のまま
         { name: "桑野結女凜",   mail: "" },
         { name: "岡本莉瑚",     mail: "" },
         { name: "崎本詩織",     mail: "" },
@@ -158,7 +158,7 @@ var CONFIG = {
     "三吉織乃":     { bromideA: 20, bromideB: 20, randomCheki: 30 },
     "光藤隆馬":     { bromideA: 5,  bromideB: 5,  randomCheki: 10 },
     "磐城信治":     { bromideA: 3,  bromideB: 3,  randomCheki: 5 },
-    "屋冨祖弦貴":   { bromideA: 5,  bromideB: 5,  randomCheki: 5 },
+    "屋冨祖絃貴":   { bromideA: 5,  bromideB: 5,  randomCheki: 5 },
     "岡本莉瑚":     { bromideA: 15, bromideB: 15, randomCheki: 20 },
     "桑野結女凜":   { bromideA: 5,  bromideB: 5,  randomCheki: 3 },
     "崎本詩織":     { bromideA: 10, bromideB: 10, randomCheki: 15 },
@@ -1842,7 +1842,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-goods-v2";
+var CODE_REVISION = "2026-12-03-goods-v2b";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -1992,6 +1992,7 @@ var MIGRATIONS = [
       }
       updateFormAvailability(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } },
   { id: "2026-12-03-goods-v2",                     run: function(){ rebuildGoodsSheets(); } },
+  { id: "2026-12-03-goods-v2b-itoki",              run: function(){ rebuildGoodsSheets(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
