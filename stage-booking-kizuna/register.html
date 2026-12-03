@@ -352,7 +352,7 @@ function loadData() {
 // 商品名「キャスト名_商品名」からキャスト名を取り出す
 function castOf(g) {
   var i = g.name.indexOf("_");
-  return i === -1 ? "" : g.name.substring(0, i);
+  return i === -1 ? "単品" : g.name.substring(0, i);   // キャスト名の付かない商品（缶バッジなど）は「単品」で絞り込める
 }
 
 function renderCastFilter() {

@@ -139,17 +139,39 @@ var CONFIG = {
   // レジの領収書PDFを保存するGoogleドライブのフォルダID
   receiptFolderId: "1tsDjfrVTEoIwNoC1PMZI3FBFFDEkJZmh",
 
-  // 物販商品（価格は予価）。全キャスト分を「キャスト名_商品名」で展開する → buildCastGoods()
+  // 物販ブース（レジ）で販売する商品（2026/12/03 整理）。事前予約商品（応援ブロマイド・お祝い札・アクスタ）は STORES で販売済みのため登録しない
+  //   perCast：キャストごとに「キャスト名_商品名」で展開 → buildCastGoods()
+  //   stockKey：初期在庫を CONFIG.goodsStock[キャスト名][stockKey] から取る。0・未設定のキャストには商品を作らない
+  //   stock：null は在庫管理なし（枚数の上限なし）、数値は初期在庫
   goodsItems: [
-    { code: "P1", name: "応援ブロマイド（2Lサイズ/2種類）",           price: 3000, note: "事前予約商品" },
-    { code: "P2", name: "お祝い札（2種類）",                          price: 2000, note: "事前予約商品" },
-    { code: "P3", name: "応援ブロマイド＆お祝い札セット（特典付き）", price: 5000, note: "事前予約商品" },
-    { code: "P4", name: "アクリルスタンド",                           price: 2000, note: "事前予約商品" },
-    { code: "P5", name: "ブロマイド2種類（L版・3枚1組）",             price: 1000, note: "" },
-    { code: "P6", name: "サイン入りランダムソロチェキ",               price: 1500, note: "" },
-    { code: "P7", name: "終演後のチェキ撮影（サインなし）",           price: 2000, note: "" },
-    { code: "P8", name: "宵牙狼オリジナルキーホルダー（2種類）",      price: 1000, note: "" }
-  ]
+    { code: "K1", name: "チェキ券",                          price: 2000, perCast: true, stock: null, note: "在庫管理なし" },
+    { code: "K2", name: "ブロマイドL版Aパターン（3枚1組）",  price: 1000, perCast: true, stockKey: "bromideA" },
+    { code: "K3", name: "ブロマイドL版Bパターン（3枚1組）",  price: 1000, perCast: true, stockKey: "bromideB" },
+    { code: "K4", name: "ランダムソロチェキ",                price: 1500, perCast: true, stockKey: "randomCheki" },
+    { code: "G1", name: "オリジナル缶バッジ-宵牙狼",         price: 1000, stock: 10 },
+    { code: "G2", name: "オリジナル缶バッジ-家族の絆",       price: 1000, stock: 10 }
+  ],
+  // キャストごとの初期在庫（物販での名前＝goodsName があればそちら）。ブロマイドは組数
+  goodsStock: {
+    "菜乃華れみ":   { bromideA: 20, bromideB: 20, randomCheki: 50 },
+    "鶴田葵":       { bromideA: 15, bromideB: 15, randomCheki: 15 },
+    "三吉織乃":     { bromideA: 20, bromideB: 20, randomCheki: 30 },
+    "光藤隆馬":     { bromideA: 5,  bromideB: 5,  randomCheki: 10 },
+    "磐城信治":     { bromideA: 3,  bromideB: 3,  randomCheki: 5 },
+    "屋冨祖弦貴":   { bromideA: 5,  bromideB: 5,  randomCheki: 5 },
+    "岡本莉瑚":     { bromideA: 15, bromideB: 15, randomCheki: 20 },
+    "桑野結女凜":   { bromideA: 5,  bromideB: 5,  randomCheki: 3 },
+    "崎本詩織":     { bromideA: 10, bromideB: 10, randomCheki: 15 },
+    "五味川竜馬":   { bromideA: 3,  bromideB: 3,  randomCheki: 3 },
+    "石山将隆":     { bromideA: 5,  bromideB: 5,  randomCheki: 5 },
+    "柳瀬佑太":     { bromideA: 3,  bromideB: 3,  randomCheki: 5 },
+    "藤野めいり":   { bromideA: 5,  bromideB: 5,  randomCheki: 10 },
+    "尾ケ井思織":   {},
+    "天咲ヒカル":   { bromideA: 5,  bromideB: 5,  randomCheki: 5 },
+    "森本真由":     { bromideA: 3,  bromideB: 3,  randomCheki: 6 },
+    "泉谷アキヒロ": { bromideA: 3,  bromideB: 3,  randomCheki: 5 },
+    "幸村宥弐":     { bromideA: 10, bromideB: 10, randomCheki: 5 }
+  }
 };
 
 // 物販商品を「キャスト名_商品名」で全キャスト分に展開（商品ID：商品コード-キャスト番号 例 P1-01）
@@ -157,23 +179,45 @@ CONFIG.goods = buildCastGoods();
 
 function buildCastGoods() {
   var goods = [];
-  var no = 0;
-  for (var gi=0; gi<CONFIG.groups.length; gi++) {
-    var casts = CONFIG.groups[gi].casts;
-    for (var ci=0; ci<casts.length; ci++) {
-      no++;
-      for (var pi=0; pi<CONFIG.goodsItems.length; pi++) {
-        var item = CONFIG.goodsItems[pi];
-        goods.push({
-          id:    item.code + "-" + (no < 10 ? "0" : "") + no,
-          name:  (casts[ci].goodsName || casts[ci].name) + "_" + item.name,
-          price: item.price,
-          note:  item.note || ""
-        });
-      }
-    }
-  }
+  // キャストごとの商品（商品ごとにまとめて並べる：チェキ券→ブロマイドA→B→ランダムソロチェキ）
+  CONFIG.goodsItems.forEach(function(item){
+    if (!item.perCast) return;
+    var no = 0;
+    CONFIG.groups.forEach(function(g){
+      g.casts.forEach(function(c){
+        no++;
+        var gname = c.goodsName || c.name;
+        var stock = item.stock;
+        if (item.stockKey) {
+          stock = ((CONFIG.goodsStock || {})[gname] || {})[item.stockKey] || 0;
+          if (!stock) return;   // 在庫のないキャストには作らない
+        }
+        goods.push({ id: item.code + "-" + (no < 10 ? "0" : "") + no, name: gname + "_" + item.name,
+                     price: item.price, stock: stock, note: item.note || "" });
+      });
+    });
+  });
+  // 単品
+  CONFIG.goodsItems.forEach(function(item){
+    if (item.perCast) return;
+    goods.push({ id: item.code, name: item.name, price: item.price, stock: item.stock, note: item.note || "" });
+  });
   return goods;
+}
+
+// 物販の商品シート（商品マスタ・物販マスタ・在庫ログ・販売入力）を CONFIG.goods で作り直す。売上ログは消さない
+function rebuildGoodsSheets() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ["商品マスタ", "物販マスタ", "在庫ログ", "販売入力"].forEach(function(name){
+    var sh = ss.getSheetByName(name);
+    if (!sh) return;
+    sh.getDataRange().clearDataValidations();
+    sh.clear();
+  });
+  setupGoodsMasterSheet(ss);
+  setupGoodsSheet(ss);      // 在庫ログ（初期在庫つき）も作る
+  setupSalesInput(ss);
+  Logger.log("✅ 物販の商品を " + CONFIG.goods.length + " 件で登録し直しました");
 }
 
 // キャスト設定シートに載せる全メンバー（キャスト＋スタッフ）
@@ -708,6 +752,10 @@ function setupGoodsSheet(ss) {
       ];
     }));
     sheet.getRange(5,8,n,1).setValues(CONFIG.goods.map(function(g){ return [g.note || ""]; }));
+    // 在庫管理なしの商品（チェキ券）は在庫・販売状況を数えない
+    CONFIG.goods.forEach(function(g, i){
+      if (g.stock === null) sheet.getRange(5 + i, 6, 1, 2).setValues([["―", "在庫管理なし"]]);
+    });
   }
 
   // 商品追加用の空行（10行）
@@ -758,7 +806,7 @@ function setupStockLogSheet(ss) {
   var n = CONFIG.goods.length;
   if (n > 0) {
     sheet.getRange(5,1,n,6).setValues(CONFIG.goods.map(function(g){
-      return [today, g.id, g.name, 0, "初期在庫", ""];
+      return [today, g.id, g.name, typeof g.stock === "number" ? g.stock : 0, g.stock === null ? "在庫管理なし" : "初期在庫", ""];
     }));
   }
 
@@ -1794,7 +1842,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-checkin-cash";
+var CODE_REVISION = "2026-12-03-goods-v2";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -1943,6 +1991,7 @@ var MIGRATIONS = [
         }
       }
       updateFormAvailability(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } },
+  { id: "2026-12-03-goods-v2",                     run: function(){ rebuildGoodsSheets(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
