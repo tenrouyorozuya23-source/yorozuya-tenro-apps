@@ -1843,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-formsubmit-race";
+var CODE_REVISION = "2026-12-03-cancel-R026";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -1994,6 +1994,22 @@ var MIGRATIONS = [
       updateFormAvailability(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } },
   { id: "2026-12-03-goods-v2",                     run: function(){ rebuildGoodsSheets(); } },
   { id: "2026-12-03-goods-v2b-itoki",              run: function(){ rebuildGoodsSheets(); } },
+  // 10/12 の取り違えで、お客様の確定メールは R-025・予約一覧は R-026 になっていた予約のキャンセル（お客様のご依頼）
+  //   キャンセルメールはお客様の控えの番号 R-025 で送る。予約一覧の行は R-026
+  { id: "2026-12-03-cancel-R026-as-R025",          run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+      var d = sheet.getDataRange().getValues(), h = d[0].map(String);
+      var cNo = h.indexOf("予約番号"), cShow = h.indexOf("公演日時"), cCast = h.indexOf("取り扱いキャスト"), cCan = h.indexOf("キャンセル"), cNote = h.indexOf("備考");
+      for (var i = 1; i < d.length; i++) {
+        if (String(d[i][cNo]) !== "R-026") continue;
+        if (!sameShow(d[i][cShow], "12/4(金) 18:30") || String(d[i][cCast]).indexOf("鶴田葵") === -1) { Logger.log("⚠️ R-026 の内容が想定と違うため中止"); return; }
+        if (cNote >= 0) sheet.getRange(i + 1, cNote + 1).setValue("【12/3 お客様のご依頼でキャンセル。確定メールの予約番号は R-025（10/12 の取り違え）】" + (d[i][cNote] ? " " + d[i][cNote] : ""));
+        if (cCan >= 0) sheet.getRange(i + 1, cCan + 1).setValue(true);
+        processCancelRow(ss, sheet, i + 1, { mailResNo: "R-025" });
+        return;
+      }
+      Logger.log("⚠️ R-026 が見つかりません");
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -4281,7 +4297,9 @@ function buildControlPanel() {
 // チェックボックスのONで対応する関数を実行するトリガー
 // 予約一覧の1行をキャンセルにする（ステータス変更・グレーアウト・受付表と残席の更新・キャストとお客様への通知・繰り上げ）
 //   すでにキャンセル済みの行は何もしない。戻り値：処理したら true
-function processCancelRow(ss, sheet, row) {
+//   opts.mailResNo：お客様へのキャンセルメールに書く予約番号（お客様の控えの番号が予約一覧と違うとき）
+function processCancelRow(ss, sheet, row, opts) {
+  opts = opts || {};
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   var c = {};
   headers.forEach(function(h, i){
@@ -4310,7 +4328,7 @@ function processCancelRow(ss, sheet, row) {
   if (castLabel) {
     try { notifyCancelTocast(castLabel, guestName, resNo, showDt); } catch (err) { Logger.log("キャスト通知エラー: " + err.message); }
   }
-  try { sendCancelMail(get("mail"), guestName, resNo, showDt, get("seat"), get("count")); }
+  try { sendCancelMail(get("mail"), guestName, opts.mailResNo || resNo, showDt, get("seat"), get("count")); }
   catch (err) { Logger.log("キャンセルメール送信エラー: " + err.message); }
   if (showDt) { try { promoteWaitlist(showDt); } catch (err) { Logger.log("繰り上げエラー: " + err.message); } }
   Logger.log("✅ " + resNo + " をキャンセルにしました");
