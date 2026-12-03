@@ -1464,35 +1464,36 @@ function onFormSubmit(e) {
     if (h === "キャンセル")                 colMap.cancel      = i + 1;
   }
 
-  // フォームのタイムスタンプで該当行を特定（最も確実な方法）
+  // この回答の行を特定し、予約番号を付けるところまでをロックして1件ずつ行う
+  //   以前は「30秒以内のタイムスタンプで予約番号が空の行」を自分の行とみなしていたため、数秒差で届いた別の方の行を取ってしまい、
+  //   後の方の回答が予約一覧に入らず、1行に2つの予約番号が付いて片方が欠番になっていた（10/12 受付開始直後の5件・R-005/010/011/016/025）
+  //   → 同じお名前で、タイムスタンプが2秒以内の行だけを自分の行とみなす
   var responseTimestamp = e.response.getTimestamp();
-  var data     = sheet.getDataRange().getValues();
-  var targetRow = -1;
-
-  for (var r = data.length - 1; r >= 1; r--) {
-    var rowTs = data[r][colMap.ts - 1];
-    if (!rowTs) continue;
-    var rowDate = new Date(rowTs);
-    var diff    = Math.abs(rowDate.getTime() - responseTimestamp.getTime());
-    // 30秒以内のタイムスタンプかつ予約番号が空の行
-    if (diff < 30000 && !data[r][colMap.resNo - 1]) {
-      targetRow = r + 1; // 1-indexed
-      break;
+  var cName = headers.map(String).indexOf("お名前");
+  var normName = function(v){ return String(v || "").replace(/[\s　]/g, ""); };
+  var myName = "";
+  for (var i = 0; i < answers.length; i++) if (answers[i].getItem().getTitle().indexOf("お名前") !== -1) myName = normName(answers[i].getResponse());
+  var targetRow = -1, reservationNo;
+  var rowLock = LockService.getScriptLock();
+  rowLock.waitLock(30000);
+  try {
+    var data = sheet.getDataRange().getValues();
+    for (var r = data.length - 1; r >= 1; r--) {
+      var rowTs = data[r][colMap.ts - 1];
+      if (!rowTs || data[r][colMap.resNo - 1]) continue;
+      var diff = Math.abs(new Date(rowTs).getTime() - responseTimestamp.getTime());
+      if (diff < 2000 && (cName < 0 || normName(data[r][cName]) === myName)) { targetRow = r + 1; break; }
     }
-  }
-
-  // 見つからない場合（回答が「フォームの回答 1」シートに入る構成）は予約一覧に行を追加する
-  if (targetRow === -1) {
-    targetRow = appendResponseToReservationSheet(sheet, headers, answers, responseTimestamp);
-  }
-
-  if (targetRow === -1) {
-    Logger.log("onFormSubmit: 対象行が見つかりませんでした");
-    return;
+    // 見つからない場合は予約一覧に行を追加する
+    if (targetRow === -1) targetRow = appendResponseToReservationSheet(sheet, headers, answers, responseTimestamp);
+    if (targetRow === -1) { Logger.log("onFormSubmit: 対象行が見つかりませんでした"); return; }
+    reservationNo = generateReservationNo("R");
+    if (colMap.resNo) sheet.getRange(targetRow, colMap.resNo).setValue(reservationNo);
+    SpreadsheetApp.flush();
+  } finally {
+    rowLock.releaseLock();
   }
   e.row = targetRow;
-
-  var reservationNo = generateReservationNo("R");
 
   // 残席があれば本予約、足りなければキャンセル待ち（仮予約）。同時送信で定員を超えないようロックする
   var lock = LockService.getScriptLock();
@@ -1842,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-goods-v2b";
+var CODE_REVISION = "2026-12-03-formsubmit-race";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2475,18 +2476,12 @@ function appendResponseToReservationSheet(sheet, headers, answers, timestamp) {
     var v = byTitle[alias[h] || h];
     return v === undefined ? "" : v;
   });
-  // 同時送信で同じ行に上書きしないよう、行の確保から書き込みまでをロックする
-  var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    var newRow = sheet.getLastRow() + 1;
-    sheet.getRange(newRow, 1, 1, row.length).setValues([row]);
-    var cTs = headers.map(String).indexOf("タイムスタンプ");
-    if (cTs >= 0 && timestamp) sheet.getRange(newRow, cTs + 1).setValue(new Date(timestamp.getTime())).setNumberFormat("yyyy/MM/dd H:mm:ss");
-    SpreadsheetApp.flush();
-  } finally {
-    lock.releaseLock();
-  }
+  // 呼び出し元（onFormSubmit）がスクリプトロックを取った中で呼ぶ（同時送信で同じ行に上書きしないため）
+  var newRow = sheet.getLastRow() + 1;
+  sheet.getRange(newRow, 1, 1, row.length).setValues([row]);
+  var cTs = headers.map(String).indexOf("タイムスタンプ");
+  if (cTs >= 0 && timestamp) sheet.getRange(newRow, cTs + 1).setValue(new Date(timestamp.getTime())).setNumberFormat("yyyy/MM/dd H:mm:ss");
+  SpreadsheetApp.flush();
   return newRow;
 }
 
