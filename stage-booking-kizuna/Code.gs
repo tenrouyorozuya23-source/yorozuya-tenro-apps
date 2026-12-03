@@ -1843,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-offer-ss-R053";
+var CODE_REVISION = "2026-12-03-confirm-R105";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2012,6 +2012,8 @@ var MIGRATIONS = [
     } },
   // 12/4 18:30：R-026 のキャンセル（12/3）で SS席が1席空いたため、SS→S に移っていただいた R-053 様へご案内の下書き
   { id: "2026-12-03-offer-ss-R053",                run: function(){ offerSsSeatDraft("R-053"); } },
+  // 「以前に予約したが入っていますか？」のお問い合わせへの返信（下書き）：R-105・R-106 が確定済み。R-224 は確認のための重複申込（キャンセル待ち・まだ残す）
+  { id: "2026-12-03-confirm-R105-R106",            run: function(){ draftReservationConfirmation(["R-105", "R-106"], "R-224"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2087,6 +2089,42 @@ function offerSsSeatDraft(resNo) {
     Logger.log("✅ " + resNo + " " + t.name + " 様へのご案内の下書きを作りました");
     return;
   }
+}
+
+// 予約確認のお問い合わせへの返信を Gmail 下書きで作る（送信しない）。宛名・宛先は最初の予約番号の行から取る
+//   resNos：確定しているご予約の予約番号（同じ公演・同じお客様）。dupNo：確認のために重ねて申し込まれた予約番号（取り消す旨を書く。行はそのまま）
+function draftReservationConfirmation(resNos, dupNo) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("予約一覧");
+  var data = sheet.getDataRange().getValues(), hdr = data[0].map(String);
+  var c = function(n){ return hdr.indexOf(n); };
+  var rows = resNos.map(function(no){ for (var i = 1; i < data.length; i++) if (String(data[i][c("予約番号")]) === no) return data[i]; return null; });
+  if (rows.some(function(r){ return !r; })) { Logger.log("⚠️ 予約番号が見つかりません：" + resNos.join(",")); return; }
+  var first = rows[0], mail = String(first[c("メールアドレス")] || ""), name = String(first[c("お名前")] || "");
+  if (mail.indexOf("@") === -1) { Logger.log("⚠️ メールアドレスがありません"); return; }
+  var show = String(first[c("公演日時")]), cast = String(first[c("取り扱いキャスト")]).replace(/\s*【.+】/, "");
+  var circled = ["①","②","③","④","⑤"], hasSS = false;
+  var lines = rows.map(function(r, i){
+    var seat = String(r[c("席種")]), n = toSeatCount(r[c("枚数")]), price = getSeatPrice(seat);
+    if (seat === "SS席") hasSS = true;
+    return circled[i] + " 予約番号 " + r[c("予約番号")] + "：" + seat + " × " + n + "枚" + (price ? "（" + yenText(price * n) + "）" : "");
+  });
+  var body = name + " 様\n\n" +
+    "お問い合わせいただき、誠にありがとうございます。\n" +
+    "BSD presents 舞台「" + CONFIG.title + "」制作部でございます。\n\n" +
+    "以前にお申し込みいただいたご予約は、以下の" + rows.length + "件で確定しております。どうぞご安心ください。\n\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n" +
+    "公演日時：" + show + "（開場 " + doorsOpenTime(show) + "）\n" +
+    "会場　　：" + CONFIG.venue + "\n" +
+    "取り扱い：" + cast + "\n\n" +
+    lines.join("\n") + "\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    "当日は受付で「予約番号」または「お名前」をお伝えください。\n" +
+    "チケット代は、公演当日に会場受付にて現金でお支払いください（現金のみ）。\n" +
+    (hasSS ? "SS席の特典「非売品・役者ブロマイド」は、当日受付にてお渡しいたします。\n" : "") +
+    (dupNo ? "\nなお、本日ご確認のためにお申し込みいただいた分（" + dupNo + "・キャンセル待ち）は、上記のご予約と重複するため、こちらで取り消しいたします。\n" : "") +
+    "\n当日のご来場を、キャスト・スタッフ一同心よりお待ちしております。";
+  GmailApp.createDraft(mail, "【" + CONFIG.title + "】ご予約内容のご確認（予約番号 " + resNos.join("・") + "）", withSignature(body), mailOptions());
+  Logger.log("✅ " + resNos.join("・") + " のご予約確認の下書きを作りました");
 }
 
 function returnToSsMailBody(t) {
