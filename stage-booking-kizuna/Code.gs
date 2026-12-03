@@ -1843,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-confirm-R105";
+var CODE_REVISION = "2026-12-04-dayof-drafts";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2014,6 +2014,7 @@ var MIGRATIONS = [
   { id: "2026-12-03-offer-ss-R053",                run: function(){ offerSsSeatDraft("R-053"); } },
   // 「以前に予約したが入っていますか？」のお問い合わせへの返信（下書き）：R-105・R-106 が確定済み。R-224 は確認のための重複申込（キャンセル待ち・まだ残す）
   { id: "2026-12-03-confirm-R105-R106",            run: function(){ draftReservationConfirmation(["R-105", "R-106"], "R-224"); } },
+  { id: "2026-12-04-dayof-drafts-1204",            run: function(){ draftDayOfMails("12/4(金) 18:30"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2089,6 +2090,69 @@ function offerSsSeatDraft(resNo) {
     Logger.log("✅ " + resNo + " " + t.name + " 様へのご案内の下書きを作りました");
     return;
   }
+}
+
+// 公演当日のご来場確認メールを Gmail 下書きで作る（送信しない）。送信元は CONFIG.mail.from（Gmail の送信元に登録済みの場合）
+//   対象：その公演の「本予約済み」の予約。同じメールアドレスの予約はまとめて1通にする
+//   メールアドレスのない予約は下書きを作らず、シート「当日確認メール」に「要個別連絡」と書く（作った下書きの一覧も同じシートに残す）
+function draftDayOfMails(showDt) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("予約一覧");
+  var data = sheet.getDataRange().getValues(), hdr = data[0].map(String);
+  var c = function(n){ return hdr.indexOf(n); };
+  var groups = {}, order = [], noMail = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    if (!sameShow(r[c("公演日時")], showDt) || String(r[c("ステータス")]) !== STATUS_CONFIRMED) continue;
+    var mail = String(r[c("メールアドレス")] || "").trim();
+    var t = { resNo: String(r[c("予約番号")]), name: String(r[c("お名前")] || ""), seat: String(r[c("席種")] || ""),
+              count: toSeatCount(r[c("枚数")]), cast: String(r[c("取り扱いキャスト")] || "").replace(/\s*【.+】/, "").replace("屋冨祖弦貴", "屋冨祖絃貴") };
+    if (mail.indexOf("@") === -1) { noMail.push(t); continue; }
+    var k = mail.toLowerCase();
+    if (!groups[k]) { groups[k] = { mail: mail, items: [] }; order.push(k); }
+    groups[k].items.push(t);
+  }
+  var log = [["予約番号", "お名前", "取り扱いキャスト", "席種", "枚数", "状態"]];
+  var opts = mailOptions();
+  order.forEach(function(k){
+    var g = groups[k], first = g.items[0], hasSS = false, total = 0;
+    var lines = g.items.map(function(t){
+      var price = getSeatPrice(t.seat); total += price * t.count;
+      if (t.seat === "SS席") hasSS = true;
+      return "予約番号　：" + t.resNo + "\n" +
+             "お座席　　：" + t.seat + " × " + t.count + "枚" + (price ? "（" + yenText(price * t.count) + "）" : "") + "\n" +
+             "取り扱い　：" + t.cast;
+    });
+    var body = first.name + " 様\n\n" +
+      "この度は BSD presents 舞台「" + CONFIG.title + "」にご予約いただき、誠にありがとうございます。\n" +
+      "いよいよ本日の公演となりました。ご予約内容を改めてご案内いたします。\n\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      "公演日時　：" + showDt + "（開場 " + doorsOpenTime(showDt) + "）\n" +
+      "会場　　　：" + CONFIG.venue + "\n" +
+      "　　　　　　〒171-0022 東京都豊島区南池袋2-20-4\n" +
+      "　　　　　　JR池袋駅 南改札より地下通路39番出口から徒歩約2分\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      lines.join("\n――――――――――\n") + "\n" +
+      (g.items.length > 1 ? "チケット代合計：" + yenText(total) + "\n" : "") +
+      "━━━━━━━━━━━━━━━━━━━━\n\n" +
+      "・受付では「予約番号」または「お名前」をお伝えください。\n" +
+      "・チケット代は受付にて現金でお支払いください（現金のみ）。お釣りのないようご用意いただけますと助かります。\n" +
+      "・受付・開場は開演の" + CONFIG.doorsOpenMinutes + "分前（" + doorsOpenTime(showDt) + "）です。\n" +
+      (hasSS ? "・SS席の特典「非売品・役者ブロマイド」は受付にてお渡しいたします。\n" : "") +
+      "・" + CONFIG.payment.goods + "\n\n" +
+      "ご都合が悪くなった場合は、お手数ですがこのメールにご返信ください。\n" +
+      "本日、劇場にてお待ちしております。";
+    GmailApp.createDraft(g.mail, "【" + CONFIG.title + "】本日のご来場のご案内（" + showDt + "）", withSignature(body), opts);
+    g.items.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "下書き作成済み"]); });
+  });
+  noMail.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "要個別連絡（メールアドレスなし）"]); });
+  var sh = ss.getSheetByName("当日確認メール") || ss.insertSheet("当日確認メール");
+  var start = sh.getLastRow() + (sh.getLastRow() ? 2 : 1);
+  sh.getRange(start, 1).setValue(showDt + "　下書き " + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
+  sh.getRange(start + 1, 1, log.length, log[0].length).setValues(log);
+  styleHeader(sh.getRange(start + 1, 1, 1, log[0].length));
+  Logger.log("✅ " + showDt + " の当日確認メールを " + order.length + " 通下書きしました（メールなし " + noMail.length + " 件）");
+  return { drafts: order.length, noMail: noMail.length };
 }
 
 // 予約確認のお問い合わせへの返信を Gmail 下書きで作る（送信しない）。宛名・宛先は最初の予約番号の行から取る
