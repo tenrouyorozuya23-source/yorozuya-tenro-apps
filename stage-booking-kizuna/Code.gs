@@ -1794,7 +1794,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-03-checkin-people";
+var CODE_REVISION = "2026-12-03-checkin-cash";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -5134,7 +5134,8 @@ function getReservationsForCheckin(showDt) {
     if (h === "決済方法")                col.payment = i;
   }
 
-  var reservations = [];
+  var reservations = [], priceCache = {};
+  var priceOf = function(seat){ seat = String(seat || ""); if (!(seat in priceCache)) priceCache[seat] = getSeatPrice(seat) || 0; return priceCache[seat]; };
   for (var i = 1; i < data.length; i++) {
     var row    = data[i];
     var rowDt  = String(row[col.show] || "").trim();
@@ -5159,6 +5160,7 @@ function getReservationsForCheckin(showDt) {
       cast:     String(row[col.cast] || "").replace(/\s*【[^】]*】/, ""),
       seats:    row[col.count]  || 0,
       seatType: row[col.seat]   || "",
+      price:    priceOf(row[col.seat]),   // 1枚あたりのチケット代（現金の集計用）
       note:     row[col.note]   || "",
       status:   status,
       payMethod: payMethod

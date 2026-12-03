@@ -98,6 +98,9 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 /* 受付パネル（展開） */
 .res-panel{display:none;padding:0 14px 14px;border-top:1px solid var(--border)}
 .res-panel.open{display:block}
+.cash-bar{background:#fff;border-bottom:1px solid #e5e7eb;padding:8px 16px;font-size:14px;color:#374151;text-align:center}
+.cash-bar b{font-size:20px;color:#047857;margin:0 6px}
+.cash-bar span{font-size:12px;color:#6b7280}
 .res-detail{font-size:12px;color:var(--muted);margin-bottom:12px;
   display:flex;gap:12px;flex-wrap:wrap;padding-top:10px}
 .res-detail span{display:flex;align-items:center;gap:4px}
@@ -199,6 +202,7 @@ mark{background:#FFF176;color:inherit;border-radius:2px;padding:0 1px}
       <div class="stat-label">来場済（件）</div>
     </div>
   </div>
+  <div class="cash-bar">💴 受付の現金 <b id="statCash">¥0</b><span id="statCashSub"></span></div>
 
   <!-- 検索バー -->
   <div class="search-area">
@@ -514,16 +518,20 @@ function matches(r, q) {
 // ============================================================
 // 人数（＝枚数の合計）を主に表示する。予約件数は1件で2枚以上の予約があるため人数と一致しない
 function updateStats() {
-  var total = 0, totalSeats = 0, checkedIn = 0, checkedSeats = 0;
+  var total = 0, totalSeats = 0, checkedIn = 0, checkedSeats = 0, cash = 0, expected = 0;
   state.reservations.forEach(function(r) {
     if (r.status === "キャンセル" || r.status === "キャンセル待ち") return;
-    var n = parseInt(r.seats) || 0;
-    total++; totalSeats += n;
+    var n = parseInt(r.seats) || 0, yen = (Number(r.price) || 0) * n;
+    total++; totalSeats += n; expected += yen;
     if (r.status === "受付済み") {
       checkedIn++;
       checkedSeats += n;
+      if (r.payMethod !== "credit") cash += yen;   // チケットは現金のみ
     }
   });
+  var fmt = function(v){ return "¥" + String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
+  document.getElementById("statCash").textContent    = fmt(cash);
+  document.getElementById("statCashSub").textContent = "（" + checkedSeats + "名分／全員来場で " + fmt(expected) + "）";
   document.getElementById("statTotal").textContent      = totalSeats;
   document.getElementById("statTotalCount").textContent = total + "件";
   document.getElementById("statCheckedIn").textContent  = checkedSeats;
