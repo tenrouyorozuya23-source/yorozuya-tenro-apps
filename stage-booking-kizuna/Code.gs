@@ -1794,7 +1794,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-11-25-morota-s";
+var CODE_REVISION = "2026-12-03-register-no-preorder";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -3754,6 +3754,8 @@ function getRegisterData() {
     // 書式付きの場合は数値に変換
     var price = typeof rawPrice === "number" ? rawPrice : Number(String(rawPrice).replace(/[¥,]/g, ""));
     if (isNaN(price) || price <= 0) continue;
+    // 事前予約商品（STORESで先行販売）はレジに出さない：物販マスタの備考 または CONFIG.goodsItems の note で判定
+    if (isPreorderGoods(String(row[0]), row[7])) continue;
     goods.push({ id: String(row[0]), name: String(row[1]), price: price });
   }
   Logger.log("goods: " + JSON.stringify(goods));
@@ -3772,6 +3774,13 @@ function getRegisterData() {
   }
 
   return { goods: goods, shows: shows };
+}
+
+// 事前予約商品か（物販マスタの備考に「事前予約」、または商品コード P1〜P4 のように CONFIG で事前予約商品になっているもの）
+function isPreorderGoods(id, note) {
+  if (String(note || "").indexOf("事前予約") !== -1) return true;
+  var code = String(id).split("-")[0];
+  return CONFIG.goodsItems.some(function(g){ return g.code === code && String(g.note || "").indexOf("事前予約") !== -1; });
 }
 
 // 会計処理
