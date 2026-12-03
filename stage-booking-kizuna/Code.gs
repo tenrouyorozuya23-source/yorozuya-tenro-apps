@@ -2101,7 +2101,7 @@ function draftReservationConfirmation(resNos, dupNo) {
   if (rows.some(function(r){ return !r; })) { Logger.log("⚠️ 予約番号が見つかりません：" + resNos.join(",")); return; }
   var first = rows[0], mail = String(first[c("メールアドレス")] || ""), name = String(first[c("お名前")] || "");
   if (mail.indexOf("@") === -1) { Logger.log("⚠️ メールアドレスがありません"); return; }
-  var show = String(first[c("公演日時")]), cast = String(first[c("取り扱いキャスト")]).replace(/\s*【.+】/, "");
+  var show = String(first[c("公演日時")]), cast = String(first[c("取り扱いキャスト")]).replace(/\s*【.+】/, "").replace("屋冨祖弦貴", "屋冨祖絃貴");
   var circled = ["①","②","③","④","⑤"], hasSS = false;
   var lines = rows.map(function(r, i){
     var seat = String(r[c("席種")]), n = toSeatCount(r[c("枚数")]), price = getSeatPrice(seat);
