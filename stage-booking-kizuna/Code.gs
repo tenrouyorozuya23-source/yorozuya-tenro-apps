@@ -1843,7 +1843,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-04-dayof-drafts";
+var CODE_REVISION = "2026-12-04-R053-ss";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2015,13 +2015,21 @@ var MIGRATIONS = [
   // 「以前に予約したが入っていますか？」のお問い合わせへの返信（下書き）：R-105・R-106 が確定済み。R-224 は確認のための重複申込（キャンセル待ち・まだ残す）
   { id: "2026-12-03-confirm-R105-R106",            run: function(){ draftReservationConfirmation(["R-105", "R-106"], "R-224"); } },
   { id: "2026-12-04-dayof-drafts-1204",            run: function(){ draftDayOfMails("12/4(金) 18:30"); } },
+  // R-053 様から「SS席を希望」のご返信（12/4）→ SS席に戻す。当日案内の下書きは S席で作ってしまったため、SS席の内容で作り直す
+  { id: "2026-12-04-R053-back-to-ss",              run: function(){
+      returnToSsSeat("R-053", { noDraft: true, noteText: "【12/4 ご返信により SS席に戻し】", logText: "SS席（12/4 ご返信で戻し）" });
+      draftDayOfMails("12/4(金) 18:30", { resNos: ["R-053"], noLog: true,
+        lead: "先日ご案内いたしましたとおり、ご希望によりお座席を SS席に変更いたしました。ご返信いただき、誠にありがとうございます。\n" });
+      writeSeatSummary(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
 // SS席にキャンセルが出たので、上限超過で S席にご案内した予約を SS席に戻し、お詫びとご案内のメールを「下書き」で作る（送信はしない）
 //   12/4(金) 18:30：塩田様の重複予約のキャンセルで SS席が1席空いた → SS席11枚目だった R-048 を戻す
 //   SS席の空きが足りないとき・すでに SS席のときは何もしない
-function returnToSsSeat(resNo) {
+//   opts.noDraft：お戻しの下書きを作らない　opts.noteText：備考に付ける文　opts.logText：「SS超過のご連絡」の変更先に書く文
+function returnToSsSeat(resNo, opts) {
+  opts = opts || {};
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName("予約一覧");
   var data = sheet.getDataRange().getValues();
@@ -2038,9 +2046,9 @@ function returnToSsSeat(resNo) {
   if (left < count) { Logger.log("⚠️ " + show + " の SS席の空きが " + left + " 席のため、" + resNo + " を戻せません"); return; }
   sheet.getRange(row + 1, c("席種") + 1).setValue("SS席");
   var note = String(r[c("備考")] || "");
-  sheet.getRange(row + 1, c("備考") + 1).setValue("【11/6 SS席にキャンセルが出たため SS席に戻し】" + (note ? " " + note : ""));
+  sheet.getRange(row + 1, c("備考") + 1).setValue((opts.noteText || "【11/6 SS席にキャンセルが出たため SS席に戻し】") + (note ? " " + note : ""));
   var t = { resNo: resNo, name: String(r[c("お名前")]), mail: String(r[c("メールアドレス")] || ""), show: show, count: count, from: seat };
-  if (t.mail.indexOf("@") !== -1) {
+  if (!opts.noDraft && t.mail.indexOf("@") !== -1) {
     GmailApp.createDraft(t.mail, "【" + CONFIG.title + "】SS席へのお戻しのご連絡（予約番号 " + resNo + "）",
       withSignature(returnToSsMailBody(t)), mailOptions());
   }
@@ -2048,8 +2056,8 @@ function returnToSsSeat(resNo) {
   if (log && log.getLastRow() > 1) {
     var nos = log.getRange(2, 1, log.getLastRow() - 1, 1).getValues();
     for (var k = 0; k < nos.length; k++) if (String(nos[k][0]) === resNo) {
-      log.getRange(k + 2, 8).setValue("SS席（11/6 戻し）");
-      log.getRange(k + 2, 9).setValue(t.mail.indexOf("@") !== -1 ? "戻しの下書き作成済み" : "要個別連絡（メールアドレスなし）");
+      log.getRange(k + 2, 8).setValue(opts.logText || "SS席（11/6 戻し）");
+      if (!opts.noDraft) log.getRange(k + 2, 9).setValue(t.mail.indexOf("@") !== -1 ? "戻しの下書き作成済み" : "要個別連絡（メールアドレスなし）");
       log.getRange(k + 2, 10).setValue("SS席に戻し済み");
     }
   }
@@ -2095,7 +2103,9 @@ function offerSsSeatDraft(resNo) {
 // 公演当日のご来場確認メールを Gmail 下書きで作る（送信しない）。送信元は CONFIG.mail.from（Gmail の送信元に登録済みの場合）
 //   対象：その公演の「本予約済み」の予約。同じメールアドレスの予約はまとめて1通にする
 //   メールアドレスのない予約は下書きを作らず、シート「当日確認メール」に「要個別連絡」と書く（作った下書きの一覧も同じシートに残す）
-function draftDayOfMails(showDt) {
+//   opts.resNos：この予約番号だけを対象にする　opts.lead：本文の冒頭に入れる文　opts.noLog：シートに記録しない
+function draftDayOfMails(showDt, opts) {
+  opts = opts || {};
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName("予約一覧");
   var data = sheet.getDataRange().getValues(), hdr = data[0].map(String);
@@ -2104,6 +2114,7 @@ function draftDayOfMails(showDt) {
   for (var i = 1; i < data.length; i++) {
     var r = data[i];
     if (!sameShow(r[c("公演日時")], showDt) || String(r[c("ステータス")]) !== STATUS_CONFIRMED) continue;
+    if (opts.resNos && opts.resNos.indexOf(String(r[c("予約番号")])) === -1) continue;
     var mail = String(r[c("メールアドレス")] || "").trim();
     var t = { resNo: String(r[c("予約番号")]), name: String(r[c("お名前")] || ""), seat: String(r[c("席種")] || ""),
               count: toSeatCount(r[c("枚数")]), cast: String(r[c("取り扱いキャスト")] || "").replace(/\s*【.+】/, "").replace("屋冨祖弦貴", "屋冨祖絃貴") };
@@ -2125,6 +2136,7 @@ function draftDayOfMails(showDt) {
     });
     var body = first.name + " 様\n\n" +
       "この度は BSD presents 舞台「" + CONFIG.title + "」にご予約いただき、誠にありがとうございます。\n" +
+      (opts.lead ? opts.lead + "\n" : "") +
       "いよいよ本日の公演となりました。ご予約内容を改めてご案内いたします。\n\n" +
       "━━━━━━━━━━━━━━━━━━━━\n" +
       "公演日時　：" + showDt + "（開場 " + doorsOpenTime(showDt) + "）\n" +
@@ -2146,6 +2158,7 @@ function draftDayOfMails(showDt) {
     g.items.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "下書き作成済み"]); });
   });
   noMail.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "要個別連絡（メールアドレスなし）"]); });
+  if (opts.noLog) return { drafts: order.length, noMail: noMail.length };
   var sh = ss.getSheetByName("当日確認メール") || ss.insertSheet("当日確認メール");
   var start = sh.getLastRow() + (sh.getLastRow() ? 2 : 1);
   sh.getRange(start, 1).setValue(showDt + "　下書き " + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
