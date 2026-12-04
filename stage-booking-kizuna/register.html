@@ -195,6 +195,7 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
   <div>
     <div class="header-title">🐺 家族の絆 レジ</div>
     <div class="header-sub" id="headerSub">物販レジ</div>
+    <div class="header-sub" id="queueBadge" style="display:none;color:#FFE08A;font-weight:700"></div>
   </div>
   <div class="customer-id" id="customerIdDisplay">—</div>
 </div>
@@ -321,6 +322,7 @@ var goods = [];  // 商品マスタから読み込む
 // ============================================================
 window.onload = function() {
   generateCustomerId();
+  pumpQueue();   // 前回送れなかった会計があれば送る
   loadData();
   setPayment("cash");
 };
@@ -565,6 +567,8 @@ function checkout() {
   var saveReceipt = document.getElementById("saveReceipt").checked;
 
   var payload = {
+    clientTime:  Date.now(),   // 会計した時刻（送信が遅れても売上ログはこの時刻で記録）
+    clientKey:   Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),  // 送り直しても二重に記録しないための目印
     customerId:  state.customerId,
     cart:        state.cart,
     payment:     state.payment,
@@ -576,25 +580,52 @@ function checkout() {
     saveReceipt: saveReceipt
   };
 
-  showLoading("会計処理中...");
+  // 画面はすぐ次のお客様へ。サーバーへの送信は裏で行い、通信が遅い・切れても会計は端末に残して自動で送り直す
+  enqueueCheckout(payload);
+  resetCartAfterCheckout("");
+  showToast("✅ 会計完了！" + (change > 0 ? " お釣り ¥" + change.toLocaleString() : ""));
+}
 
+// ---- 会計の送信待ちの列 ----
+var QUEUE_KEY = "kizuna_register_queue", sending = false, retryMs = 3000, retryTimer = null;
+function loadQueue(){ try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch(e) { return []; } }
+function saveQueue(q){ try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch(e) {} updateQueueBadge(q); }
+function enqueueCheckout(p){ var q = loadQueue(); q.push(p); saveQueue(q); pumpQueue(); }
+function updateQueueBadge(q){
+  q = q || loadQueue();
+  var el = document.getElementById("queueBadge");
+  el.style.display = q.length ? "" : "none";
+  el.textContent = q.length ? "⏳ 送信待ち " + q.length + " 会計（自動で送信します）" : "";
+}
+function pumpQueue(){
+  if (sending) return;
+  var q = loadQueue();
+  updateQueueBadge(q);
+  if (!q.length) return;
+  sending = true;
+  var p = q[0];
   google.script.run
-    .withSuccessHandler(function(result) {
-      hideLoading();
-      if (result.success) {
-        // 即座にリセット
-        resetCartAfterCheckout(result.customerId);
-        showToast("✅ 会計完了！" + (result.customerId ? "（" + result.customerId + "）" : "") + (saveReceipt ? " レシートを保存しました" : ""));
+    .withSuccessHandler(function(result){
+      sending = false;
+      if (result && result.success) {
+        var q2 = loadQueue(); q2.shift(); saveQueue(q2); retryMs = 3000;
+        if (result.customerId) document.getElementById("customerIdDisplay").textContent = "前回 " + result.customerId;
+        pumpQueue();
       } else {
-        showToast("❌ エラー: " + result.error);
+        // サーバー側のエラー（シートが無い等）は送り直しても直らないので止めて知らせる
+        showToast("❌ 会計の記録エラー: " + (result && result.error) + "（送信待ちに残しています）");
+        clearTimeout(retryTimer); retryTimer = setTimeout(pumpQueue, 30000);
       }
     })
-    .withFailureHandler(function(e) {
-      hideLoading();
-      showToast("❌ エラー: " + e.message);
+    .withFailureHandler(function(){
+      sending = false;
+      clearTimeout(retryTimer); retryTimer = setTimeout(pumpQueue, retryMs);
+      retryMs = Math.min(retryMs * 2, 30000);
     })
-    .processCheckout(payload);
+    .processCheckout(p);
 }
+window.addEventListener("online", function(){ retryMs = 3000; pumpQueue(); });
+window.addEventListener("beforeunload", function(e){ if (loadQueue().length) { e.preventDefault(); e.returnValue = ""; } });
 
 // ============================================================
 // リセット
