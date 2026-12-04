@@ -780,6 +780,64 @@ function setupGoodsSheet(ss) {
   setupStockLogSheet(ss);
 }
 
+// --- 在庫管理（天狼祭の商品マスタと同じ形：商品ごとの入庫累計・販売数・現在庫・状況）---
+//   数式で在庫ログ・売上ログを集計するので、常に最新。商品が変わったら setupStockManageSheet を実行し直す
+function setupStockManageSheet(ss) {
+  ss = ss || SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("在庫管理");
+  if (!sheet) {
+    var after = ss.getSheetByName("物販マスタ");
+    sheet = ss.insertSheet("在庫管理", after ? after.getIndex() : ss.getNumSheets());
+  }
+  sheet.clear(); sheet.clearConditionalFormatRules();
+  var headers = ["商品ID", "キャスト", "商品名", "単価", "入庫累計", "販売数", "現在庫", "状況", "売上金額", "備考"];
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers])
+    .setBackground("#1A1A2E").setFontColor("#FFFFFF").setFontWeight("bold").setHorizontalAlignment("center");
+  sheet.setFrozenRows(1);
+  var goods = CONFIG.goods, n = goods.length;
+  if (!n) return;
+  sheet.getRange(2, 1, n, 4).setValues(goods.map(function(g){
+    var i = g.name.indexOf("_");
+    return [g.id, i === -1 ? "単品" : g.name.slice(0, i), i === -1 ? g.name : g.name.slice(i + 1), g.price];
+  }));
+  sheet.getRange(2, 5, n, 6).setFormulas(goods.map(function(g, k){
+    var r = k + 2, unlimited = g.stock === null;
+    return [
+      '=SUMIF(在庫ログ!B:B,A' + r + ',在庫ログ!D:D)',
+      '=SUMIF(売上ログ!B:B,A' + r + ',売上ログ!E:E)',
+      unlimited ? '="―"' : '=E' + r + '-F' + r,
+      unlimited ? '="在庫管理なし"' : '=IF(G' + r + '<=0,"⚠️ 在庫なし",IF(G' + r + '<=3,"△ 残りわずか","◎ 在庫あり"))',
+      '=SUMIF(売上ログ!B:B,A' + r + ',売上ログ!F:F)',
+      '="' + (unlimited ? "チェキ券は枚数の上限なし" : "") + '"'
+    ];
+  }));
+  // 合計行
+  var t = n + 2;
+  sheet.getRange(t, 1, 1, 10).setValues([["合計", "", "", "", "", "", "", "", "", ""]]);
+  sheet.getRange(t, 5, 1, 5).setFormulas([[
+    "=SUM(E2:E" + (t - 1) + ")", "=SUM(F2:F" + (t - 1) + ")", '=SUMIF(H2:H' + (t - 1) + ',"<>在庫管理なし",G2:G' + (t - 1) + ')', '=COUNTIF(H2:H' + (t - 1) + ',"⚠️ 在庫なし")&"件 在庫なし"', "=SUM(I2:I" + (t - 1) + ")"]]);
+  sheet.getRange(t, 1, 1, 10).setFontWeight("bold").setBackground("#F0F7FC");
+  sheet.getRange(2, 4, n + 1, 1).setNumberFormat("¥#,##0");
+  sheet.getRange(2, 9, n + 1, 1).setNumberFormat("¥#,##0");
+  sheet.getRange(2, 5, n + 1, 3).setHorizontalAlignment("right");
+  // 状況の色分け
+  var rng = sheet.getRange(2, 8, n, 1);
+  sheet.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenTextContains("在庫なし").setBackground("#FCEBEB").setFontColor("#C0392B").setRanges([rng]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextContains("残りわずか").setBackground("#FAEEDA").setFontColor("#B9620F").setRanges([rng]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextContains("在庫あり").setBackground("#E1F5EE").setFontColor("#0F6E56").setRanges([rng]).build()
+  ]);
+  // 商品の種類が変わる行に上罫線（チェキ券→ブロマイドA→B→ランダムソロチェキ→単品）
+  for (var k = 1; k < n; k++) {
+    if (goods[k].id.split("-")[0] !== goods[k - 1].id.split("-")[0]) sheet.getRange(k + 2, 1, 1, 10).setBorder(true, null, null, null, null, null, "#2980B9", SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  }
+  var widths = [80, 110, 260, 80, 80, 70, 70, 120, 100, 200];
+  widths.forEach(function(w, i){ sheet.setColumnWidth(i + 1, w); });
+  if (sheet.getFilter()) sheet.getFilter().remove();
+  sheet.getRange(1, 1, n + 1, 10).createFilter();
+  Logger.log("✅ 在庫管理シートを作りました（" + n + " 商品）");
+}
+
 // --- 在庫ログ ---
 function setupStockLogSheet(ss) {
   var sheet = getOrCreateSheet(ss, "在庫ログ");
@@ -1844,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-checkout-id";
+var CODE_REVISION = "2026-12-05-stock-sheet";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2031,6 +2089,7 @@ var MIGRATIONS = [
       addTorioki("BSD 【家族の絆】", "内藤 様", "ないとう", "12/7(月) 18:30", 8, "A席", "招待扱い");
       updateRemainingSeats(); updateAttendanceSheets(); updateFormAvailability(); writeSeatSummary(); } },
   { id: "2026-12-04-stock-page-link",              run: function(){ buildControlPanel(); } },
+  { id: "2026-12-05-stock-manage-sheet",           run: function(){ setupStockManageSheet(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
