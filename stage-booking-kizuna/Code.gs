@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-reliable-record";
+var CODE_REVISION = "2026-12-05-dayof-1205";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2104,6 +2104,7 @@ var MIGRATIONS = [
       updateRemainingSeats(); updateAttendanceSheets(); updateFormAvailability(); writeSeatSummary(); } },
   { id: "2026-12-04-stock-page-link",              run: function(){ buildControlPanel(); } },
   { id: "2026-12-05-stock-manage-sheet",           run: function(){ setupStockManageSheet(); } },
+  { id: "2026-12-05-dayof-drafts-1205",            run: function(){ draftDayOfMails("12/5(土) 13:00"); draftDayOfMails("12/5(土) 18:30"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
