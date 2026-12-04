@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-dayof-1205";
+var CODE_REVISION = "2026-12-05-cancel-T037";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2105,6 +2105,20 @@ var MIGRATIONS = [
   { id: "2026-12-04-stock-page-link",              run: function(){ buildControlPanel(); } },
   { id: "2026-12-05-stock-manage-sheet",           run: function(){ setupStockManageSheet(); } },
   { id: "2026-12-05-dayof-drafts-1205",            run: function(){ draftDayOfMails("12/5(土) 13:00"); draftDayOfMails("12/5(土) 18:30"); } },
+  // T-037（公演日時が「12/5(金) 12:30」で登録された取り置き）は T-038 と重複のためキャンセル（12/5 運営判断）
+  { id: "2026-12-05-cancel-T037-duplicate",        run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+      var d = sheet.getDataRange().getValues(), h = d[0].map(String);
+      var cNo = h.indexOf("予約番号"), cCan = h.indexOf("キャンセル"), cNote = h.indexOf("備考");
+      for (var i = 1; i < d.length; i++) {
+        if (String(d[i][cNo]) !== "T-037") continue;
+        if (cNote >= 0) sheet.getRange(i + 1, cNote + 1).setValue("【12/5 T-038 と重複のためキャンセル】" + (d[i][cNote] ? " " + d[i][cNote] : ""));
+        if (cCan >= 0) sheet.getRange(i + 1, cCan + 1).setValue(true);
+        processCancelRow(ss, sheet, i + 1);
+        return;
+      }
+      Logger.log("⚠️ T-037 が見つかりません");
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
