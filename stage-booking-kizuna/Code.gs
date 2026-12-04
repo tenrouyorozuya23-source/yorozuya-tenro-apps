@@ -1844,13 +1844,13 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-04-torioki-1207";
+var CODE_REVISION = "2026-12-04-stock-page";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
   branch: "main",
   dir:    "stage-booking-kizuna",
-  html:   ["index", "checkin", "register"]
+  html:   ["index", "checkin", "register", "stock"]
 };
 
 function webAppDeploymentId() {
@@ -2030,6 +2030,7 @@ var MIGRATIONS = [
   { id: "2026-12-04-torioki-bsd-1207",             run: function(){
       addTorioki("BSD 【家族の絆】", "内藤 様", "ないとう", "12/7(月) 18:30", 8, "A席", "招待扱い");
       updateRemainingSeats(); updateAttendanceSheets(); updateFormAvailability(); writeSeatSummary(); } },
+  { id: "2026-12-04-stock-page-link",              run: function(){ buildControlPanel(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -3612,6 +3613,14 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
 
+  // 物販の在庫・売上
+  if (page === "stock") {
+    return HtmlService.createHtmlOutputFromFile("stock")
+      .setTitle(CONFIG.title + " 物販の在庫・売上")
+      .addMetaTag("viewport", "width=device-width, initial-scale=1")
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
+
   // 受付アプリ
   if (page === "checkin") {
     return HtmlService.createHtmlOutputFromFile("checkin")
@@ -3968,6 +3977,45 @@ function isPreorderGoods(id, note) {
   if (String(note || "").indexOf("事前予約") !== -1) return true;
   var code = String(id).split("-")[0];
   return CONFIG.goodsItems.some(function(g){ return g.code === code && String(g.note || "").indexOf("事前予約") !== -1; });
+}
+
+// 物販の在庫・売上ページ用：物販マスタの商品ごとに入庫・販売・在庫・売上と、売上ログの日別集計を返す
+function getStockData() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var gd = ss.getSheetByName("物販マスタ").getDataRange().getValues();
+  var logSh = ss.getSheetByName("売上ログ");
+  var ld = logSh && logSh.getLastRow() > 1 ? logSh.getRange(2, 1, logSh.getLastRow() - 1, 8).getValues() : [];
+  var soldBy = {}, amtBy = {}, daily = {}, dOrder = [], checkouts = {}, sum = { total: 0, cash: 0, card: 0, qty: 0, lines: 0 };
+  ld.forEach(function(r){
+    if (!r[1]) return;
+    var id = String(r[1]), qty = Number(r[4]) || 0, sub = Number(r[5]) || 0, cash = String(r[6]) === "現金";
+    soldBy[id] = (soldBy[id] || 0) + qty; amtBy[id] = (amtBy[id] || 0) + sub;
+    var day = r[0] instanceof Date ? Utilities.formatDate(r[0], "Asia/Tokyo", "MM/dd（E）") : String(r[0]).slice(0, 10);
+    if (!daily[day]) { daily[day] = { date: day, checkouts: 0, qty: 0, cash: 0, card: 0, total: 0, _ids: {} }; dOrder.push(day); }
+    var d = daily[day];
+    d.qty += qty; d.total += sub; d[cash ? "cash" : "card"] += sub;
+    var cid = String(r[7] || "");
+    if (cid && !d._ids[cid]) { d._ids[cid] = true; d.checkouts++; }
+    if (cid) checkouts[cid] = true;
+    sum.total += sub; sum[cash ? "cash" : "card"] += sub; sum.qty += qty; sum.lines++;
+  });
+  var goods = [], stockLeft = 0;
+  for (var i = 4; i < gd.length; i++) {
+    var r = gd[i];
+    if (!r[0] || !r[1]) continue;
+    var id = String(r[0]), unlimited = String(r[7] || "").indexOf("在庫管理なし") !== -1;
+    var stockIn = Number(r[3]) || 0, sold = soldBy[id] || 0, stock = stockIn - sold;
+    if (!unlimited) stockLeft += Math.max(stock, 0);
+    goods.push({ id: id, name: String(r[1]), price: Number(String(r[2]).replace(/[¥,]/g, "")) || 0,
+                 stockIn: stockIn, sold: sold, stock: stock, amount: amtBy[id] || 0, unlimited: unlimited });
+  }
+  sum.checkouts = Object.keys(checkouts).length; sum.stockLeft = stockLeft;
+  return {
+    updated: Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm"),
+    summary: sum,
+    daily: dOrder.map(function(k){ var d = daily[k]; delete d._ids; return d; }),
+    goods: goods
+  };
 }
 
 // 会計処理
@@ -4405,7 +4453,11 @@ function buildControlPanel() {
   sheet.getRange(linkRow+4, 1).setValue("📝 予約フォーム").setFontWeight("bold");
   if (formUrl) sheet.getRange(linkRow+4, 2).setFormula('=HYPERLINK("' + formUrl + '","予約フォームを開く →")').setFontColor("#185FA5");
   sheet.getRange(linkRow+4, 3).setValue(formUrl || "未作成").setFontColor("#9B9B97");
-  sheet.getRange(linkRow+1, 1, 4, 6).setBackground("#F0F7FC");
+  var stockUrl = webAppUrl + "?page=stock";
+  sheet.getRange(linkRow+5, 1).setValue("📦 物販の在庫・売上").setFontWeight("bold");
+  sheet.getRange(linkRow+5, 2).setFormula('=HYPERLINK("' + stockUrl + '","在庫・売上を開く →")').setFontColor("#185FA5");
+  sheet.getRange(linkRow+5, 3).setValue(stockUrl).setFontColor("#9B9B97");
+  sheet.getRange(linkRow+1, 1, 5, 6).setBackground("#F0F7FC");
 
   // ===== 列幅 =====
   sheet.setColumnWidth(1, 60);   // チェックボックス
