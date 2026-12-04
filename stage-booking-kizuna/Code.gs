@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-offline-queue";
+var CODE_REVISION = "2026-12-05-reliable-record";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -4145,8 +4145,8 @@ function processCheckout(payload) {
     return { success: false, error: "売上ログ記録エラー: " + e.message };
   }
 
-  // ② レシートシートに書き込み
-  try {
+  // ② レシートシートに書き込み（レシートPDFを保存するときだけ。失敗しても会計の記録は成功扱い）
+  if (payload.saveReceipt) try {
     var receiptSheet = ss.getSheetByName("レシート");
     if (!receiptSheet) return { success: false, error: "レシートシートが見つかりません" };
     receiptSheet.clearContents();
@@ -4183,7 +4183,8 @@ function processCheckout(payload) {
     }
     receiptSheet.getRange(row+6, 1).setValue("ありがとうございました");
   } catch(e) {
-    return { success: false, error: "レシート書き込みエラー: " + e.message };
+    Logger.log("レシート書き込みエラー: " + e.message);
+    return { success: true, customerId: payload.customerId, warning: "レシート書き込みエラー: " + e.message };
   }
 
   // ③ PDFをGoogleDriveに保存
@@ -5539,18 +5540,20 @@ function processCheckin(resNo, payMethod, showDt) {
         break;
       }
     }
-    if (targetRow === -1) return { success: false, error: "予約番号が見つかりません: " + resNo };
+    if (targetRow === -1) return { success: false, retry: false, error: "予約番号が見つかりません: " + resNo };
 
-    // ステータスと決済方法を更新
+    // ステータスと決済方法を更新し、書き込めたか読み直して確かめる
     sheet.getRange(targetRow, col.status  + 1).setValue("受付済み");
     sheet.getRange(targetRow, col.payment + 1).setValue(payMethod === "cash" ? "現金" : "クレカ");
+    SpreadsheetApp.flush();
+    if (String(sheet.getRange(targetRow, col.status + 1).getValue()) !== "受付済み") return { success: false, retry: true, error: "書き込みを確認できませんでした" };
 
-    // 受付表シートのチェックボックスも更新
-    updateAttendanceCheckin(ss, showDt, resNo, payMethod);
+    // 受付表シートのチェックボックスも更新（失敗しても受付の記録は成功扱い。受付表は1時間ごとにも作り直される）
+    try { updateAttendanceCheckin(ss, showDt, resNo, payMethod); } catch (err) { Logger.log("受付表の更新エラー: " + err.message); }
 
     return { success: true };
   } catch(e) {
-    return { success: false, error: e.message };
+    return { success: false, retry: true, error: e.message };   // 一時的なエラー（混雑・タイムアウト）は送り直せば記録される
   }
 }
 
@@ -5577,17 +5580,18 @@ function undoCheckin(resNo, showDt) {
         break;
       }
     }
-    if (targetRow === -1) return { success: false, error: "予約番号が見つかりません" };
+    if (targetRow === -1) return { success: false, retry: false, error: "予約番号が見つかりません" };
 
     sheet.getRange(targetRow, col.status  + 1).setValue("本予約済み");
     sheet.getRange(targetRow, col.payment + 1).setValue("");
+    SpreadsheetApp.flush();
 
-    // 受付表シートのチェックボックスをOFF
-    updateAttendanceCheckin(ss, showDt, resNo, null);
+    // 受付表シートのチェックボックスをOFF（失敗しても取り消しの記録は成功扱い）
+    try { updateAttendanceCheckin(ss, showDt, resNo, null); } catch (err) { Logger.log("受付表の更新エラー: " + err.message); }
 
     return { success: true };
   } catch(e) {
-    return { success: false, error: e.message };
+    return { success: false, retry: true, error: e.message };
   }
 }
 
