@@ -303,6 +303,18 @@ function goBack() {
 // ============================================================
 // 予約一覧の読み込み
 // ============================================================
+// 1分ごとに予約一覧を読み直す（ほかの端末の受付も反映。送信待ちの分はこの端末の内容を優先）
+setInterval(function(){
+  if (!state.currentShow || document.hidden) return;
+  var dt = state.currentShow.dt;
+  google.script.run.withSuccessHandler(function(data){
+    if (!state.currentShow || state.currentShow.dt !== dt) return;
+    state.reservations = data.reservations || [];
+    applyPending();
+    sortAndRender();
+  }).getReservationsForCheckin(dt);
+}, 60000);
+
 function loadReservations(showDt) {
   showLoading("予約情報を読み込み中...");
   google.script.run
@@ -489,7 +501,12 @@ function pumpQueue(){
   var fail = function(){ sending = false; clearTimeout(retryTimer); retryTimer = setTimeout(pumpQueue, retryMs); retryMs = Math.min(retryMs * 2, 30000); };
   var run = google.script.run
     .withSuccessHandler(function(result){
-      if (result && result.success === false) showToast("送信エラー（" + op.resNo + "）: " + result.error, "error");
+      if (result && result.success === false) {
+        // 予約番号が無いなど、送り直しても記録できないものだけ諦める。それ以外（混雑・一時的なエラー）は記録できるまで送り直す
+        if (result.retry === false) { showToast("記録できませんでした（" + op.resNo + "）: " + result.error, "error"); done(); }
+        else fail();
+        return;
+      }
       done();
     })
     .withFailureHandler(fail);
