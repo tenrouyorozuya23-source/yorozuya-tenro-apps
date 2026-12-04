@@ -1844,7 +1844,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-04-stock-page";
+var CODE_REVISION = "2026-12-05-checkout-id";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -3994,7 +3994,8 @@ function getStockData() {
     if (!daily[day]) { daily[day] = { date: day, checkouts: 0, qty: 0, cash: 0, card: 0, total: 0, _ids: {} }; dOrder.push(day); }
     var d = daily[day];
     d.qty += qty; d.total += sub; d[cash ? "cash" : "card"] += sub;
-    var cid = String(r[7] || "");
+    // 12/4 は画面を開き直すたびに会計IDが 001 から振り直されていたため、時台も合わせて1会計とみなす（12/5 以降はサーバーで重ならない番号を発行）
+    var cid = r[7] ? String(r[7]) + "|" + (r[0] instanceof Date ? Utilities.formatDate(r[0], "Asia/Tokyo", "MMddHH") : "") : "";
     if (cid && !d._ids[cid]) { d._ids[cid] = true; d.checkouts++; }
     if (cid) checkouts[cid] = true;
     sum.total += sub; sum[cash ? "cash" : "card"] += sub; sum.qty += qty; sum.lines++;
@@ -4018,9 +4019,36 @@ function getStockData() {
   };
 }
 
+// 会計IDをサーバーで1件ずつ発行する（例 20261204-009）。レジを開き直しても・複数の端末でも重ならない
+//   日付ごとの連番をスクリプトのプロパティに持つ。初めての日は売上ログのその日の最大番号の続きから
+function nextCheckoutId() {
+  var day = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyyMMdd");
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var props = PropertiesService.getScriptProperties(), key = "checkoutNo_" + day;
+    var n = parseInt(props.getProperty(key) || "0", 10);
+    if (!n) {
+      var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("売上ログ");
+      if (sh && sh.getLastRow() > 1) {
+        sh.getRange(2, 8, sh.getLastRow() - 1, 1).getValues().forEach(function(r){
+          var m = String(r[0]).match(new RegExp("^" + day + "-(\\d+)$"));
+          if (m) n = Math.max(n, parseInt(m[1], 10));
+        });
+      }
+    }
+    n++;
+    props.setProperty(key, String(n));
+    return day + "-" + (n < 10 ? "00" : n < 100 ? "0" : "") + n;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 // 会計処理
 function processCheckout(payload) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  payload.customerId = nextCheckoutId();   // 画面側の番号は使わず、ここで発行した会計IDで記録する
   var now = new Date();
   var dateStr = Utilities.formatDate(now, "Asia/Tokyo", "yyyy/MM/dd");
   var timeStr = Utilities.formatDate(now, "Asia/Tokyo", "HH:mm:ss");
@@ -4092,11 +4120,11 @@ function processCheckout(payload) {
       saveReceiptPDF(ss, payload.customerId, dateStr);
     } catch(e) {
       Logger.log("PDF保存エラー: " + e.message);
-      return { success: true, warning: "PDF保存失敗: " + e.message };
+      return { success: true, customerId: payload.customerId, warning: "PDF保存失敗: " + e.message };
     }
   }
 
-  return { success: true };
+  return { success: true, customerId: payload.customerId };
 }
 
 // レシートPDFをDriveに保存

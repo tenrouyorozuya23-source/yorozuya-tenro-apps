@@ -306,28 +306,11 @@ window.onload = function() {
   setPayment("cash");
 };
 
-function generateCustomerId() {
-  var now = new Date();
-  var pad2 = function(n){ return n < 10 ? "0"+n : ""+n; };
-  var pad3 = function(n){ var s=String(n); while(s.length<3) s="0"+s; return s; };
-  var dateStr = now.getFullYear() + pad2(now.getMonth()+1) + pad2(now.getDate());
-
-  // 日付が変わったらカウンターをリセット
-  var storedDate = sessionStorage.getItem("reg_date") || "";
-  var counter = parseInt(sessionStorage.getItem("reg_counter") || "0");
-
-  if (storedDate !== dateStr) {
-    counter = 1;
-  } else {
-    counter++;
-  }
-
-  sessionStorage.setItem("reg_date", dateStr);
-  sessionStorage.setItem("reg_counter", String(counter));
-
-  // 例）20261023-001, 20261023-002...
-  state.customerId = dateStr + "-" + pad3(counter);
-  document.getElementById("customerIdDisplay").textContent = state.customerId;
+// 会計IDは会計の確定時にサーバーで発行する（レジを開き直しても・複数の端末でも重ならない）
+//   ヘッダーには直前の会計IDを表示する
+function generateCustomerId(lastId) {
+  state.customerId = "";
+  document.getElementById("customerIdDisplay").textContent = lastId ? "前回 " + lastId : "会計IDは会計時に発行";
 }
 
 function loadData() {
@@ -570,8 +553,8 @@ function checkout() {
       hideLoading();
       if (result.success) {
         // 即座にリセット
-        resetCartAfterCheckout();
-        showToast("✅ 会計完了！" + (saveReceipt ? " レシートを保存しました" : ""));
+        resetCartAfterCheckout(result.customerId);
+        showToast("✅ 会計完了！" + (result.customerId ? "（" + result.customerId + "）" : "") + (saveReceipt ? " レシートを保存しました" : ""));
       } else {
         showToast("❌ エラー: " + result.error);
       }
@@ -586,7 +569,7 @@ function checkout() {
 // ============================================================
 // リセット
 // ============================================================
-function resetCartAfterCheckout() {
+function resetCartAfterCheckout(lastId) {
   state.cart = [];
   state.received = 0;
   state.payment = "cash";
@@ -596,7 +579,7 @@ function resetCartAfterCheckout() {
   renderCart();
   updateTotals();
   setPayment("cash");
-  generateCustomerId(); // 新しいお客様IDを発行
+  generateCustomerId(lastId); // 次の会計IDは会計時に発行
 }
 
 function resetCart() {
