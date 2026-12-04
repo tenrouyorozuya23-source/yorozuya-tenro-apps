@@ -43,7 +43,8 @@ var CONFIG = {
     { dt: "12/5(土) 18:30", cap: 60 },
     { dt: "12/6(日) 13:00", cap: 60 },
     { dt: "12/6(日) 18:30", cap: 60 },
-    { dt: "12/7(月) 18:30", cap: 60 },
+    // 12/7 18:30：BSD 扱いの招待8名（A席）を取り置くため、A席の上限を 35 → 40 に上げる（12/4）
+    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "A席": 40 } },
     { dt: "12/8(火) 14:00", cap: 60 }
   ],
   doorsOpenMinutes: 30, // 開場は開演の30分前
@@ -1843,7 +1844,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-04-torioki-1208";
+var CODE_REVISION = "2026-12-04-torioki-1207";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2024,6 +2025,10 @@ var MIGRATIONS = [
   // 取り置き（BSD 扱い）：12/8 14:00 A席2名（1名車椅子）
   { id: "2026-12-04-torioki-bsd-1208",             run: function(){
       addTorioki("BSD 【家族の絆】", "内藤 様", "ないとう", "12/8(火) 14:00", 2, "A席", "1名車椅子（可能であれば車椅子でのご観劇に対応）");
+      updateRemainingSeats(); updateAttendanceSheets(); updateFormAvailability(); writeSeatSummary(); } },
+  // 取り置き（BSD 扱い）：12/7 18:30 A席8名（招待扱い）
+  { id: "2026-12-04-torioki-bsd-1207",             run: function(){
+      addTorioki("BSD 【家族の絆】", "内藤 様", "ないとう", "12/7(月) 18:30", 8, "A席", "招待扱い");
       updateRemainingSeats(); updateAttendanceSheets(); updateFormAvailability(); writeSeatSummary(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
