@@ -49,6 +49,17 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 .goods-btn:active{transform:scale(.97)}
 .goods-btn.in-cart{border-color:var(--accent);background:#D6EAF8;box-shadow:0 2px 8px rgba(41,128,185,0.2)}
 .goods-name{font-size:13px;font-weight:600;margin-bottom:4px}
+/* 商品ジャンルごとの色：ブロマイドA＝赤／ブロマイドB＝青／ランダムソロチェキ＝緑／チェキ券＝黄／缶バッジ（キーホルダーの代わり）＝白 */
+.goods-btn.g-bro-a{background:#FBCFCF;border-color:#E57373}
+.goods-btn.g-bro-b{background:#CBE0FB;border-color:#5C9BE0}
+.goods-btn.g-solo{background:#C9EED6;border-color:#4CAF73}
+.goods-btn.g-cheki{background:#FFEC99;border-color:#E0B400}
+.goods-btn.g-badge{background:#FFFFFF;border-color:#B8C4CE}
+.goods-btn.g-bro-a:hover,.goods-btn.g-bro-b:hover,.goods-btn.g-solo:hover,.goods-btn.g-cheki:hover,.goods-btn.g-badge:hover{filter:brightness(.97)}
+.goods-btn.in-cart{outline:3px solid var(--accent);outline-offset:-1px}
+.genre-legend{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 10px;font-size:12px;color:var(--text)}
+.genre-legend span{display:inline-flex;align-items:center;gap:4px}
+.genre-legend i{width:12px;height:12px;border-radius:3px;border:1.5px solid;display:inline-block}
 .goods-filter{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .goods-filter select,.goods-filter input{font-size:14px;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;background:#FFFFFF;flex:1;min-width:140px}
 .goods-price{font-size:12px;color:var(--muted)}
@@ -194,6 +205,13 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
     <div class="goods-filter">
       <select id="castFilter" onchange="renderGoods()"><option value="">全キャスト</option></select>
       <input id="goodsSearch" type="search" placeholder="商品名・キャスト名で検索" oninput="renderGoods()">
+    </div>
+    <div class="genre-legend">
+      <span><i style="background:#FBCFCF;border-color:#E57373"></i>ブロマイドA</span>
+      <span><i style="background:#CBE0FB;border-color:#5C9BE0"></i>ブロマイドB</span>
+      <span><i style="background:#C9EED6;border-color:#4CAF73"></i>ランダムソロチェキ</span>
+      <span><i style="background:#FFEC99;border-color:#E0B400"></i>チェキ券</span>
+      <span><i style="background:#FFFFFF;border-color:#B8C4CE"></i>缶バッジ</span>
     </div>
     <div class="goods-grid" id="goodsGrid"></div>
 
@@ -352,6 +370,17 @@ function renderCastFilter() {
   });
 }
 
+// 商品ジャンルの色分け
+function genreClass(g) {
+  var n = g.name;
+  if (n.indexOf("Aパターン") !== -1) return "g-bro-a";
+  if (n.indexOf("Bパターン") !== -1) return "g-bro-b";
+  if (n.indexOf("ソロチェキ") !== -1) return "g-solo";
+  if (n.indexOf("チェキ券") !== -1) return "g-cheki";
+  if (n.indexOf("缶バッジ") !== -1 || n.indexOf("キーホルダー") !== -1) return "g-badge";
+  return "";
+}
+
 function renderGoods() {
   var grid = document.getElementById("goodsGrid");
   grid.innerHTML = "";
@@ -362,7 +391,7 @@ function renderGoods() {
     if (cast && castOf(g) !== cast) return;
     if (q && g.name.indexOf(q) === -1) return;
     var btn = document.createElement("button");
-    btn.className = "goods-btn" + (cartIds.indexOf(g.id) !== -1 ? " in-cart" : "");
+    btn.className = "goods-btn " + genreClass(g) + (cartIds.indexOf(g.id) !== -1 ? " in-cart" : "");
     btn.id = "goods-" + g.id;
     btn.innerHTML =
       '<div class="goods-name">' + esc(g.name) + '</div>' +
