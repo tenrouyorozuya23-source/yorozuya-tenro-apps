@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-stock-sheet";
+var CODE_REVISION = "2026-12-05-offline-queue";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -1990,7 +1990,21 @@ function selfDeployFromGitHub(force) {
 
 // 5分ごとのトリガーから呼ばれる（エラーはログだけ残す）
 function autoDeployTick() {
+  if (inShowWindow(new Date())) { Logger.log("公演の前後のため自動反映を見送りました"); return; }
   try { Logger.log(selfDeployFromGitHub(false)); } catch (err) { Logger.log("自動反映エラー: " + err.message); }
+}
+
+// 公演の開演90分前〜開演3時間後か（この間は自動反映でWebアプリを差し替えない。受付・レジが途中で切り替わらないように）
+//   すぐ反映したいときは操作パネルの「GitHubから今すぐ反映」を使う
+function inShowWindow(now) {
+  var y = Number(Utilities.formatDate(now, "Asia/Tokyo", "yyyy"));
+  return CONFIG.shows.some(function(s){
+    var m = String(s.dt).match(/^(\d{1,2})\/(\d{1,2}).*?(\d{1,2}):(\d{2})/);
+    if (!m) return false;
+    var start = new Date(y + "/" + m[1] + "/" + m[2] + " " + m[3] + ":" + m[4] + ":00 +0900").getTime();
+    var t = now.getTime();
+    return t >= start - 90 * 60000 && t <= start + 180 * 60000;
+  });
 }
 
 // 初回だけ実行：Apps Script API が使えるか確認し、5分ごとの自動反映を始める
@@ -4107,8 +4121,11 @@ function nextCheckoutId() {
 // 会計処理
 function processCheckout(payload) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  // 通信が切れて送り直された同じ会計は、二重に記録しない（clientKey で判定。6時間覚えておく）
+  var cache = CacheService.getScriptCache(), ckey = payload.clientKey ? "co_" + payload.clientKey : "";
+  if (ckey) { var seen = cache.get(ckey); if (seen) return { success: true, customerId: seen, duplicate: true }; }
   payload.customerId = nextCheckoutId();   // 画面側の番号は使わず、ここで発行した会計IDで記録する
-  var now = new Date();
+  var now = payload.clientTime ? new Date(Number(payload.clientTime)) : new Date();   // レジで会計した時刻
   var dateStr = Utilities.formatDate(now, "Asia/Tokyo", "yyyy/MM/dd");
   var timeStr = Utilities.formatDate(now, "Asia/Tokyo", "HH:mm:ss");
 
@@ -4118,16 +4135,12 @@ function processCheckout(payload) {
   try {
     var logSheet = ss.getSheetByName("売上ログ");
     if (!logSheet) return { success: false, error: "売上ログシートが見つかりません" };
-    for (var i = 0; i < payload.cart.length; i++) {
-      var item = payload.cart[i];
-      var lastRow = logSheet.getLastRow() + 1;
-      logSheet.getRange(lastRow, 1, 1, 8).setValues([[
-        now, item.id, item.name, item.price,
-        item.qty, item.price * item.qty,
-        payload.payment === "cash" ? "現金" : "クレカ",
-        payload.customerId
-      ]]);
-    }
+    var rows = payload.cart.map(function(item){
+      return [now, item.id, item.name, item.price, item.qty, item.price * item.qty,
+              payload.payment === "cash" ? "現金" : "クレカ", payload.customerId];
+    });
+    if (rows.length) logSheet.getRange(logSheet.getLastRow() + 1, 1, rows.length, 8).setValues(rows);   // まとめて1回で書く
+    if (ckey) cache.put(ckey, payload.customerId, 21600);
   } catch(e) {
     return { success: false, error: "売上ログ記録エラー: " + e.message };
   }

@@ -168,6 +168,7 @@ mark{background:#FFF176;color:inherit;border-radius:2px;padding:0 1px}
   <div>
     <div class="header-title" id="headerTitle">🐺 受付アプリ</div>
     <div class="header-sub" id="headerSub">公演を選択してください</div>
+    <div class="header-sub" id="queueBadge" style="display:none;color:#FFE08A;font-weight:700"></div>
   </div>
   <div class="header-right">
     <button class="back-btn" id="backBtn" style="display:none" onclick="goBack()">← 公演選択</button>
@@ -240,6 +241,7 @@ var state = {
 // ============================================================
 window.onload = function() {
   loadShows();
+  pumpQueue();   // 前回送れなかった受付があれば送る
 };
 
 function loadShows() {
@@ -307,6 +309,7 @@ function loadReservations(showDt) {
     .withSuccessHandler(function(data) {
       hideLoading();
       state.reservations = data.reservations || [];
+      applyPending();
       sortAndRender();
       updateStats();
     })
@@ -441,56 +444,69 @@ function restoreOpenPanels() {
 // ============================================================
 // 受付処理（現金 or クレカ）
 // ============================================================
+// 受付・取り消しは画面をすぐ更新し、サーバーへの送信は裏で行う（通信が遅い・切れても画面が止まらない）
+//   送信待ちは端末に保存し、つながったら順番に送る。ページを開き直しても送信待ちは残る
 function checkIn(resNo, payMethod) {
   var r = state.reservations.find(function(x){ return x.resNo === resNo; });
   if (!r || r.status === "キャンセル") return;
-
-  showLoading("受付処理中...");
-  google.script.run
-    .withSuccessHandler(function(result) {
-      hideLoading();
-      if (result.success) {
-        // ローカル状態を更新
-        r.status = "受付済み";
-        r.payMethod = payMethod;
-        closePanel(resNo);
-        sortAndRender();
-        showToast("✅ " + r.name + " さん受付完了！", "success");
-      } else {
-        showToast("エラー: " + result.error, "error");
-      }
-    })
-    .withFailureHandler(function(e) {
-      hideLoading();
-      showToast("通信エラー: " + e.message, "error");
-    })
-    .processCheckin(resNo, payMethod, state.currentShow ? state.currentShow.dt : "");
+  r.status = "受付済み";
+  r.payMethod = payMethod;
+  closePanel(resNo);
+  sortAndRender();
+  showToast("✅ " + r.name + " さん受付完了！", "success");
+  enqueue({ type: "checkin", resNo: resNo, payMethod: payMethod, showDt: state.currentShow ? state.currentShow.dt : "" });
 }
 
-// 受付取り消し
 function undoCheckIn(resNo) {
   var r = state.reservations.find(function(x){ return x.resNo === resNo; });
   if (!r) return;
-
-  showLoading("取り消し処理中...");
-  google.script.run
-    .withSuccessHandler(function(result) {
-      hideLoading();
-      if (result.success) {
-        r.status = "本予約済み";
-        r.payMethod = null;
-        sortAndRender();
-        showToast("↩ " + r.name + " さんの受付を取り消しました");
-      } else {
-        showToast("エラー: " + result.error, "error");
-      }
-    })
-    .withFailureHandler(function(e) {
-      hideLoading();
-      showToast("通信エラー: " + e.message, "error");
-    })
-    .undoCheckin(resNo, state.currentShow ? state.currentShow.dt : "");
+  r.status = "本予約済み";
+  r.payMethod = null;
+  sortAndRender();
+  showToast("↩ " + r.name + " さんの受付を取り消しました");
+  enqueue({ type: "undo", resNo: resNo, showDt: state.currentShow ? state.currentShow.dt : "" });
 }
+
+// ---- 送信待ちの列 ----
+var QUEUE_KEY = "kizuna_checkin_queue", sending = false, retryMs = 3000, retryTimer = null;
+function loadQueue(){ try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]"); } catch(e) { return []; } }
+function saveQueue(q){ try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); } catch(e) {} updateQueueBadge(q); }
+function enqueue(op){ var q = loadQueue(); q.push(op); saveQueue(q); pumpQueue(); }
+function updateQueueBadge(q){
+  q = q || loadQueue();
+  var el = document.getElementById("queueBadge");
+  el.style.display = q.length ? "" : "none";
+  el.textContent = q.length ? "⏳ 送信待ち " + q.length + " 件（自動で送信します）" : "";
+}
+function pumpQueue(){
+  if (sending) return;
+  var q = loadQueue();
+  updateQueueBadge(q);
+  if (!q.length) return;
+  sending = true;
+  var op = q[0];
+  var done = function(){ var q2 = loadQueue(); q2.shift(); saveQueue(q2); sending = false; retryMs = 3000; pumpQueue(); };
+  var fail = function(){ sending = false; clearTimeout(retryTimer); retryTimer = setTimeout(pumpQueue, retryMs); retryMs = Math.min(retryMs * 2, 30000); };
+  var run = google.script.run
+    .withSuccessHandler(function(result){
+      if (result && result.success === false) showToast("送信エラー（" + op.resNo + "）: " + result.error, "error");
+      done();
+    })
+    .withFailureHandler(fail);
+  if (op.type === "checkin") run.processCheckin(op.resNo, op.payMethod, op.showDt);
+  else run.undoCheckin(op.resNo, op.showDt);
+}
+// 読み込んだ予約一覧に、まだ送信していない受付・取り消しを反映する
+function applyPending(){
+  loadQueue().forEach(function(op){
+    var r = state.reservations.find(function(x){ return x.resNo === op.resNo; });
+    if (!r) return;
+    if (op.type === "checkin") { r.status = "受付済み"; r.payMethod = op.payMethod; }
+    else { r.status = "本予約済み"; r.payMethod = null; }
+  });
+}
+window.addEventListener("online", function(){ retryMs = 3000; pumpQueue(); });
+window.addEventListener("beforeunload", function(e){ if (loadQueue().length) { e.preventDefault(); e.returnValue = ""; } });
 
 // ============================================================
 // 検索
