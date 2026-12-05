@@ -32,7 +32,7 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 /* メインレイアウト */
 /* 3分割：左＝商品ボタン／中央＝カート／右＝会計（PC・横向きタブレット向け） */
 html,body{height:100%}
-.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr) 340px;
+.main{display:grid;grid-template-columns:minmax(0,1fr) 270px 330px;
   flex:1;gap:0;overflow:hidden;min-height:0}
 .middle{padding:16px;overflow-y:auto;background:#F7FBFE;border-left:1px solid var(--border);display:flex;flex-direction:column}
 .cart-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
@@ -56,9 +56,13 @@ html,body{height:100%}
 
 /* 公演選択 */
 /* 商品グリッド */
-.goods-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-bottom:20px}
+/* 商品は4列：1行＝1キャスト（チェキ券／ブロマイドA／ブロマイドB／ランダムソロチェキ） */
+.goods-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px;margin-bottom:20px}
+.cast-label{grid-column:1 / -1;font-size:13px;font-weight:800;color:#2c5f86;margin:8px 0 -2px;padding-left:2px;border-left:4px solid var(--accent);padding:1px 0 1px 8px}
+.cast-label:first-child{margin-top:0}
+.goods-slot{border:1.5px dashed var(--border);border-radius:var(--radius);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;min-height:84px}
 .goods-btn{background:#FFFFFF;border:1.5px solid var(--border);
-  border-radius:var(--radius);padding:22px 12px;min-height:110px;cursor:pointer;
+  border-radius:var(--radius);padding:14px 8px;min-height:84px;cursor:pointer;
   display:flex;flex-direction:column;align-items:center;justify-content:center;
   text-align:center;transition:all .15s;color:var(--text);
   box-shadow:0 2px 6px rgba(0,0,0,0.06)}
@@ -206,6 +210,7 @@ html,body{height:100%}
   .right{grid-column:1 / -1}
 }
 @media(max-width:700px){
+  .goods-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .main{grid-template-columns:1fr;height:auto}
   .middle,.right{grid-column:auto;grid-row:auto;border-left:none;border-top:1px solid var(--border)}
 }
@@ -412,23 +417,49 @@ function genreClass(g) {
   return "";
 }
 
+// 商品の並び：キャストごとに1行（チェキ券→ブロマイドA→ブロマイドB→ランダムソロチェキ）、単品は最後の行
+var GENRE_ORDER = ["g-cheki", "g-bro-a", "g-bro-b", "g-solo"];
+var GENRE_SHORT = { "g-cheki": "チェキ券", "g-bro-a": "ブロマイドA", "g-bro-b": "ブロマイドB", "g-solo": "ランダム<br>ソロチェキ" };
 function renderGoods() {
   var grid = document.getElementById("goodsGrid");
   grid.innerHTML = "";
   var cast = document.getElementById("castFilter").value;
   var q = document.getElementById("goodsSearch").value.trim();
-  var cartIds = state.cart.map(function(c){ return c.id; });
+  var groups = {}, order = [];
   goods.forEach(function(g) {
     if (cast && castOf(g) !== cast) return;
     if (q && g.name.indexOf(q) === -1) return;
+    var c = castOf(g);
+    if (!groups[c]) { groups[c] = []; order.push(c); }
+    groups[c].push(g);
+  });
+  order.sort(function(a, b){ return (a === "単品") - (b === "単品"); });
+  var makeBtn = function(g, label) {
     var btn = document.createElement("button");
-    btn.className = "goods-btn " + genreClass(g) + (cartIds.indexOf(g.id) !== -1 ? " in-cart" : "");
+    btn.className = "goods-btn " + genreClass(g);
     btn.id = "goods-" + g.id;
-    btn.innerHTML =
-      '<div class="goods-name">' + esc(g.name) + '</div>' +
-      '<div class="goods-price">¥' + g.price.toLocaleString() + '</div>';
+    btn.title = g.name;
+    btn.innerHTML = '<div class="goods-name">' + label + '</div><div class="goods-price">¥' + g.price.toLocaleString() + '</div>';
     btn.onclick = function() { addToCart(g); };
-    grid.appendChild(btn);
+    return btn;
+  };
+  order.forEach(function(c) {
+    var label = document.createElement("div");
+    label.className = "cast-label";
+    label.textContent = c;
+    grid.appendChild(label);
+    var list = groups[c];
+    if (c === "単品") {
+      list.forEach(function(g){ grid.appendChild(makeBtn(g, esc(g.name.replace("オリジナル", "")))); });
+      return;
+    }
+    GENRE_ORDER.forEach(function(gc) {
+      var g = list.filter(function(x){ return genreClass(x) === gc; })[0];
+      if (g) grid.appendChild(makeBtn(g, GENRE_SHORT[gc]));
+      else if (!q) { var e = document.createElement("div"); e.className = "goods-slot"; e.textContent = "販売なし"; grid.appendChild(e); }
+    });
+    // 4種類以外の商品があれば後ろに並べる
+    list.filter(function(x){ return GENRE_ORDER.indexOf(genreClass(x)) === -1; }).forEach(function(g){ grid.appendChild(makeBtn(g, esc(g.name.split("_").pop()))); });
   });
   state.cart.forEach(function(c){ updateGoodsBtn(c.id, c.qty); });   // 絞り込み・検索のあとも個数バッジを付け直す
 }
