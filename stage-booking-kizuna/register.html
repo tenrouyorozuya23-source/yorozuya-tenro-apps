@@ -30,8 +30,24 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
   border:1px solid rgba(255,255,255,0.4)}
 
 /* メインレイアウト */
-.main{display:grid;grid-template-columns:1fr 340px;
-  flex:1;gap:0;overflow:hidden;height:calc(100vh - 57px)}
+/* 3分割：左＝商品ボタン／中央＝カート／右＝会計（PC・横向きタブレット向け） */
+html,body{height:100%}
+.main{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr) 340px;
+  flex:1;gap:0;overflow:hidden;min-height:0}
+.middle{padding:16px;overflow-y:auto;background:#F7FBFE;border-left:1px solid var(--border);display:flex;flex-direction:column}
+.cart-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.cart-head .section-title{margin-bottom:0}
+.cart-count{font-size:13px;font-weight:700;color:var(--accent)}
+.cart-empty{color:var(--muted);font-size:14px;text-align:center;padding:40px 10px;border:2px dashed var(--border);border-radius:var(--radius)}
+.cart-item{border-left-width:6px !important;grid-template-columns:1fr !important;gap:8px !important}
+.cart-item > div:last-child{justify-content:space-between}
+.cart-item-subtotal{font-size:17px;font-weight:800}
+.cart-item.g-bro-a{border-left-color:#E57373 !important}.cart-item.g-bro-b{border-left-color:#5C9BE0 !important}
+.cart-item.g-solo{border-left-color:#4CAF73 !important}.cart-item.g-cheki{border-left-color:#E0B400 !important}.cart-item.g-badge{border-left-color:#B8C4CE !important}
+.cart-total{position:sticky;bottom:-16px;margin:auto -16px -16px;padding:12px 16px 16px;background:#F7FBFE;border-top:2px solid var(--border);display:flex;justify-content:space-between;align-items:baseline;font-weight:700}
+.cart-total b{font-size:24px;color:var(--accent)}
+.goods-btn{position:relative}
+.goods-btn .qty-badge{position:absolute;top:-9px;right:-9px;background:var(--accent);color:#fff;font-size:13px;font-weight:700;min-width:26px;height:26px;border-radius:13px;display:flex;align-items:center;justify-content:center;padding:0 6px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 
 /* 左：商品選択 */
 .left{padding:16px;overflow-y:auto;background:var(--bg)}
@@ -48,7 +64,7 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
   box-shadow:0 2px 6px rgba(0,0,0,0.06)}
 .goods-btn:hover{border-color:var(--accent);background:#EBF5FB;transform:translateY(-1px);box-shadow:0 4px 10px rgba(41,128,185,0.15)}
 .goods-btn:active{transform:scale(.97)}
-.goods-btn.in-cart{border-color:var(--accent);background:#D6EAF8;box-shadow:0 2px 8px rgba(41,128,185,0.2)}
+.goods-btn.in-cart{box-shadow:0 2px 8px rgba(41,128,185,0.25)}
 .goods-name{font-size:16px;font-weight:700;line-height:1.35;margin-bottom:6px}
 /* 商品ジャンルごとの色：ブロマイドA＝赤／ブロマイドB＝青／ランダムソロチェキ＝緑／チェキ券＝黄／缶バッジ（キーホルダーの代わり）＝白 */
 .goods-btn.g-bro-a{background:#FBCFCF;border-color:#E57373}
@@ -57,7 +73,7 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 .goods-btn.g-cheki{background:#FFEC99;border-color:#E0B400}
 .goods-btn.g-badge{background:#FFFFFF;border-color:#B8C4CE}
 .goods-btn.g-bro-a:hover,.goods-btn.g-bro-b:hover,.goods-btn.g-solo:hover,.goods-btn.g-cheki:hover,.goods-btn.g-badge:hover{filter:brightness(.97)}
-.goods-btn.in-cart{outline:3px solid var(--accent);outline-offset:-1px}
+.goods-btn.in-cart{outline:3px solid var(--accent);outline-offset:-2px}
 .genre-legend{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 10px;font-size:12px;color:var(--text)}
 .genre-legend span{display:inline-flex;align-items:center;gap:4px}
 .genre-legend i{width:12px;height:12px;border-radius:3px;border:1.5px solid;display:inline-block}
@@ -88,7 +104,8 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 .right{background:#FFFFFF;border-left:1px solid var(--border);
   display:flex;flex-direction:column;overflow-y:auto;
   box-shadow:-2px 0 12px rgba(0,0,0,0.06)}
-.panel{padding:16px;flex:1}
+.panel{padding:16px;flex:1;display:flex;flex-direction:column}
+.checkout-area{position:sticky;bottom:-16px;margin:auto -16px -16px;padding:12px 16px 16px;background:#fff;border-top:1px solid var(--border);box-shadow:0 -4px 10px rgba(0,0,0,.05)}
 
 /* 小計表示 */
 .total-box{background:#EBF5FB;border-radius:var(--radius);
@@ -132,7 +149,7 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 /* 数字パッド */
 .numpad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:14px}
 .num-btn{background:#FFFFFF;border:1px solid var(--border);
-  border-radius:var(--radius);padding:14px;cursor:pointer;
+  border-radius:var(--radius);padding:11px;cursor:pointer;
   font-size:18px;font-weight:600;color:var(--text);
   text-align:center;transition:all .1s;
   box-shadow:0 1px 3px rgba(0,0,0,0.08)}
@@ -183,9 +200,14 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
 @keyframes logoPulse{0%,100%{opacity:.75;transform:scale(.98)}50%{opacity:1;transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.loading-logo{animation:none}}
 
+@media(max-width:1000px){
+  .main{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto auto;height:auto;overflow:visible}
+  .middle{grid-column:2;grid-row:1}
+  .right{grid-column:1 / -1}
+}
 @media(max-width:700px){
   .main{grid-template-columns:1fr;height:auto}
-  .right{border-left:none;border-top:1px solid var(--border)}
+  .middle,.right{grid-column:auto;grid-row:auto;border-left:none;border-top:1px solid var(--border)}
 }
 </style>
 </head>
@@ -216,11 +238,15 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
       <span><i style="background:#FFFFFF;border-color:#B8C4CE"></i>缶バッジ</span>
     </div>
     <div class="goods-grid" id="goodsGrid"></div>
+  </div>
 
-    <p class="section-title">カート</p>
+  <!-- 中央：カート -->
+  <div class="middle">
+    <div class="cart-head"><p class="section-title">カート</p><span class="cart-count" id="cartCount">0点</span></div>
     <div class="cart-items" id="cartItems">
-      <div style="color:var(--muted);font-size:13px;padding:8px 0">商品を選択してください</div>
+      <div class="cart-empty">左の商品ボタンを押すと<br>ここに追加されます</div>
     </div>
+    <div class="cart-total"><span>合計</span><b id="cartTotal">¥0</b></div>
   </div>
 
   <!-- 右：会計パネル -->
@@ -288,10 +314,12 @@ body{font-family:'Helvetica Neue',Arial,'Hiragino Kaku Gothic ProN',sans-serif;
         </label>
       </div>
 
-      <button class="checkout-btn" id="checkoutBtn" onclick="checkout()" disabled>
-        会計する
-      </button>
-      <button class="reset-btn" onclick="resetCart()">🗑 リセット</button>
+      <div class="checkout-area">
+        <button class="checkout-btn" id="checkoutBtn" onclick="checkout()" disabled>
+          会計する
+        </button>
+        <button class="reset-btn" onclick="resetCart()">🗑 リセット</button>
+      </div>
     </div>
   </div>
 </div>
@@ -402,6 +430,7 @@ function renderGoods() {
     btn.onclick = function() { addToCart(g); };
     grid.appendChild(btn);
   });
+  state.cart.forEach(function(c){ updateGoodsBtn(c.id, c.qty); });   // 絞り込み・検索のあとも個数バッジを付け直す
 }
 
 // ============================================================
@@ -430,19 +459,21 @@ function changeQty(id, delta) {
 function renderCart() {
   var el = document.getElementById("cartItems");
   if (state.cart.length === 0) {
-    el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:8px 0">商品を選択してください</div>';
+    el.innerHTML = '<div class="cart-empty">左の商品ボタンを押すと<br>ここに追加されます</div>';
     // 商品ボタンのin-cartスタイルを全解除
-    goods.forEach(function(g){ updateGoodsBtn(g.id, false); });
+    goods.forEach(function(g){ updateGoodsBtn(g.id, 0); });
+    updateCartHead();
     return;
   }
   var html = "";
-  var cartIds = state.cart.map(function(c){ return c.id; });
-  goods.forEach(function(g){ updateGoodsBtn(g.id, cartIds.indexOf(g.id) !== -1); });
+  var qtyById = {};
+  state.cart.forEach(function(c){ qtyById[c.id] = c.qty; });
+  goods.forEach(function(g){ updateGoodsBtn(g.id, qtyById[g.id] || 0); });
 
   state.cart.forEach(function(item) {
     var sub = item.price * item.qty;
     html +=
-      '<div class="cart-item">' +
+      '<div class="cart-item ' + genreClass(item) + '">' +
         '<div>' +
           '<div class="cart-item-name">' + esc(item.name) + '</div>' +
           '<div class="cart-item-price">¥' + item.price.toLocaleString() + ' × ' + item.qty + '</div>' +
@@ -458,13 +489,26 @@ function renderCart() {
       '</div>';
   });
   el.innerHTML = html;
+  updateCartHead();
 }
 
-function updateGoodsBtn(id, inCart) {
+function updateCartHead() {
+  var n = state.cart.reduce(function(s, c){ return s + c.qty; }, 0);
+  document.getElementById("cartCount").textContent = n + "点";
+  document.getElementById("cartTotal").textContent = "¥" + getTotal().toLocaleString();
+}
+
+// 商品ボタンの選択表示：ジャンルの色はそのままで、青い枠とカート内の個数バッジを付ける
+function updateGoodsBtn(id, qty) {
   var btn = document.getElementById("goods-" + id);
-  if (btn) {
-    btn.className = "goods-btn" + (inCart ? " in-cart" : "");
-  }
+  if (!btn) return;
+  var g = goods.find(function(x){ return x.id === id; }) || { name: "" };
+  btn.className = "goods-btn " + genreClass(g) + (qty ? " in-cart" : "");
+  var badge = btn.querySelector(".qty-badge");
+  if (qty) {
+    if (!badge) { badge = document.createElement("span"); badge.className = "qty-badge"; btn.appendChild(badge); }
+    badge.textContent = "×" + qty;
+  } else if (badge) badge.remove();
 }
 
 // ============================================================
