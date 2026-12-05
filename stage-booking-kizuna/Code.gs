@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-cancel-T037";
+var CODE_REVISION = "2026-12-05-stock-by-show";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -4074,8 +4074,10 @@ function getStockData() {
   var logSh = ss.getSheetByName("売上ログ");
   var ld = logSh && logSh.getLastRow() > 1 ? logSh.getRange(2, 1, logSh.getLastRow() - 1, 8).getValues() : [];
   var soldBy = {}, amtBy = {}, daily = {}, dOrder = [], checkouts = {}, sum = { total: 0, cash: 0, card: 0, qty: 0, lines: 0 };
+  var sales = [];   // 公演別の集計用（時刻・商品ID・数量だけ。個人情報なし）
   ld.forEach(function(r){
     if (!r[1]) return;
+    if (r[0] instanceof Date) sales.push([r[0].getTime(), String(r[1]), Number(r[4]) || 0]);
     var id = String(r[1]), qty = Number(r[4]) || 0, sub = Number(r[5]) || 0, cash = String(r[6]) === "現金";
     soldBy[id] = (soldBy[id] || 0) + qty; amtBy[id] = (amtBy[id] || 0) + sub;
     var day = r[0] instanceof Date ? Utilities.formatDate(r[0], "Asia/Tokyo", "MM/dd（E）") : String(r[0]).slice(0, 10);
@@ -4103,7 +4105,13 @@ function getStockData() {
     updated: Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm"),
     summary: sum,
     daily: dOrder.map(function(k){ var d = daily[k]; delete d._ids; return d; }),
-    goods: goods
+    goods: goods,
+    sales: sales,
+    shows: CONFIG.shows.map(function(sh){
+      var y = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy");
+      var m = String(sh.dt).match(/^(\d{1,2})\/(\d{1,2}).*?(\d{1,2}):(\d{2})/);
+      return { dt: sh.dt, start: m ? new Date(y + "/" + m[1] + "/" + m[2] + " " + m[3] + ":" + m[4] + ":00 +0900").getTime() : 0 };
+    })
   };
 }
 

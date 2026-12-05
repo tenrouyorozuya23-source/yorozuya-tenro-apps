@@ -44,6 +44,12 @@ td.num{font-variant-numeric:tabular-nums}
 .none{background:#eef2f5;color:#6b7c8a}
 .empty{text-align:center;color:var(--muted);padding:24px}
 .scroll{overflow-x:auto}
+.copybox{background:#fff;border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-top:10px}
+.copyhead{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;color:#2c5f86;margin-bottom:6px}
+.copyhead button{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:700}
+#copyText{width:100%;font-size:15px;line-height:1.6;border:1.5px solid var(--border);border-radius:8px;padding:8px 10px;font-family:inherit;resize:vertical}
+.hint{font-size:11px;color:var(--muted);margin-top:6px}
+tr.tot td{font-weight:800;background:#FFF6CC}
 #loading{position:fixed;inset:0;background:rgba(232,244,253,.85);display:flex;align-items:center;justify-content:center;font-size:14px;color:#2c5f86;z-index:9}
 </style>
 </head>
@@ -58,6 +64,17 @@ td.num{font-variant-numeric:tabular-nums}
     <div class="card"><div class="lbl">現金</div><div class="num" id="cCash">¥0</div></div>
     <div class="card"><div class="lbl">電子決済</div><div class="num" id="cCard">¥0</div></div>
     <div class="card"><div class="lbl">販売数</div><div class="num" id="cQty">0</div><div class="sub" id="cQtySub"></div></div>
+  </div>
+
+  <h2>公演別のチェキ券</h2>
+  <div class="filters">
+    <select id="fShow" onchange="renderShow()"></select>
+  </div>
+  <div class="scroll"><table id="showCheki"></table></div>
+  <div class="copybox">
+    <div class="copyhead"><span>連絡用（名前と枚数）</span><button id="copyBtn" onclick="copyList()">📋 コピー</button></div>
+    <textarea id="copyText" readonly rows="6"></textarea>
+    <div class="hint">前物販＝開演1時間後まで、後物販＝それ以降。同じ日に2公演あるときは、夜の回の開演2時間前で区切っています。</div>
   </div>
 
   <h2>日別の売上</h2>
@@ -83,7 +100,7 @@ function typeOf(name){ var i = name.indexOf("_"); return i === -1 ? name : name.
 function load(){
   document.getElementById("loading").style.display = "flex";
   google.script.run
-    .withSuccessHandler(function(d){ data = d; document.getElementById("loading").style.display = "none"; fillFilters(); render(); })
+    .withSuccessHandler(function(d){ data = d; document.getElementById("loading").style.display = "none"; fillFilters(); fillShows(); render(); renderShow(); })
     .withFailureHandler(function(e){ document.getElementById("loading").textContent = "読み込みエラー：" + e.message; })
     .getStockData();
 }
@@ -99,6 +116,57 @@ function fillFilters(){
   fc.innerHTML = '<option value="">すべてのキャスト・単品</option>' + casts.map(function(c){ return '<option>' + esc(c) + '</option>'; }).join("");
   ft.innerHTML = '<option value="">すべての商品</option>' + types.map(function(t){ return '<option>' + esc(t) + '</option>'; }).join("");
   fc.value = keepC; ft.value = keepT;
+}
+
+// ---- 公演別のチェキ券 ----
+// 売上の時刻をどの公演に入れるか：その日の公演のうち、次の公演の開演2時間前より前ならその公演。前物販＝開演1時間後まで
+function showOfSale(t){
+  var list = (data.shows || []).filter(function(s){ return s.start; }).slice().sort(function(a, b){ return a.start - b.start; });
+  var day = function(ms){ var d = new Date(ms + 9 * 3600000); return d.getUTCFullYear() + "-" + d.getUTCMonth() + "-" + d.getUTCDate(); };
+  var same = list.filter(function(s){ return day(s.start) === day(t); });
+  for (var i = 0; i < same.length; i++) {
+    var next = same[i + 1];
+    if (!next || t < next.start - 2 * 3600000) return { show: same[i], phase: t < same[i].start + 3600000 ? "pre" : "post" };
+  }
+  return null;
+}
+function fillShows(){
+  var sel = document.getElementById("fShow"), keep = sel.value;
+  var shows = (data.shows || []).filter(function(s){ return s.start; });
+  sel.innerHTML = shows.map(function(s){ return '<option value="' + esc(s.dt) + '">' + esc(s.dt) + '</option>'; }).join("");
+  if (keep) { sel.value = keep; return; }
+  // 最初は「いま」に一番近い公演（開演2時間前を過ぎた最後の公演）
+  var now = Date.now(), pick = shows[0];
+  shows.forEach(function(s){ if (now >= s.start - 2 * 3600000) pick = s; });
+  if (pick) sel.value = pick.dt;
+}
+function renderShow(){
+  if (!data) return;
+  var dt = document.getElementById("fShow").value;
+  var chekiIds = {};
+  data.goods.forEach(function(g){ if (typeOf(g.name) === "チェキ券") chekiIds[g.id] = castOf(g.name); });
+  var by = {}, order = [];
+  data.goods.forEach(function(g){ if (chekiIds[g.id] && order.indexOf(chekiIds[g.id]) === -1) { order.push(chekiIds[g.id]); by[chekiIds[g.id]] = { pre: 0, post: 0 }; } });
+  (data.sales || []).forEach(function(s){
+    var cast = chekiIds[s[1]]; if (!cast) return;
+    var w = showOfSale(s[0]); if (!w || w.show.dt !== dt) return;
+    by[cast][w.phase] += s[2];
+  });
+  var tp = 0, tq = 0, h = '<tr><th>キャスト</th><th>前物販</th><th>後物販</th><th>計</th></tr>', lines = [];
+  order.forEach(function(c){
+    var b = by[c], t = b.pre + b.post; tp += b.pre; tq += b.post;
+    h += '<tr><td>' + esc(c) + '</td><td class="num">' + b.pre + '</td><td class="num">' + b.post + '</td><td class="num"><b>' + t + '</b></td></tr>';
+    if (t > 0) lines.push(c + "  " + t + "枚");
+  });
+  h += '<tr class="tot"><td>合計</td><td class="num">' + tp + '</td><td class="num">' + tq + '</td><td class="num">' + (tp + tq) + '</td></tr>';
+  document.getElementById("showCheki").innerHTML = h;
+  document.getElementById("copyText").value = lines.join("\n");
+}
+function copyList(){
+  var ta = document.getElementById("copyText"), btn = document.getElementById("copyBtn");
+  var done = function(){ btn.textContent = "✅ コピーしました"; setTimeout(function(){ btn.textContent = "📋 コピー"; }, 2000); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(done, function(){ ta.focus(); ta.select(); ta.setSelectionRange(0, 99999); document.execCommand("copy"); done(); });
+  else { ta.focus(); ta.select(); ta.setSelectionRange(0, 99999); document.execCommand("copy"); done(); }
 }
 
 function statusOf(g){
