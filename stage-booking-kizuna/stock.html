@@ -50,6 +50,10 @@ td.num{font-variant-numeric:tabular-nums}
 #copyText{width:100%;font-size:15px;line-height:1.6;border:1.5px solid var(--border);border-radius:8px;padding:8px 10px;font-family:inherit;resize:vertical}
 .hint{font-size:11px;color:var(--muted);margin-top:6px}
 tr.tot td{font-weight:800;background:#FFF6CC}
+.seg{display:flex;gap:0;margin:0 0 10px;border:1.5px solid var(--accent);border-radius:10px;overflow:hidden}
+.seg button{flex:1;padding:10px 0;font-size:15px;font-weight:700;border:none;background:#fff;color:var(--accent)}
+.seg button+button{border-left:1.5px solid var(--accent)}
+.seg button.on{background:var(--accent);color:#fff}
 #loading{position:fixed;inset:0;background:rgba(232,244,253,.85);display:flex;align-items:center;justify-content:center;font-size:14px;color:#2c5f86;z-index:9}
 </style>
 </head>
@@ -70,9 +74,14 @@ tr.tot td{font-weight:800;background:#FFF6CC}
   <div class="filters">
     <select id="fShow" onchange="renderShow()"></select>
   </div>
+  <div class="seg" id="phaseSeg">
+    <button data-p="pre" onclick="setPhase('pre')">前物販</button>
+    <button data-p="post" onclick="setPhase('post')">後物販</button>
+    <button data-p="all" class="on" onclick="setPhase('all')">回全体</button>
+  </div>
   <div class="scroll"><table id="showCheki"></table></div>
   <div class="copybox">
-    <div class="copyhead"><span>連絡用（名前と枚数）</span><button id="copyBtn" onclick="copyList()">📋 コピー</button></div>
+    <div class="copyhead"><span id="copyTitle">連絡用（名前と枚数）</span><button id="copyBtn" onclick="copyList()">📋 コピー</button></div>
     <textarea id="copyText" readonly rows="6"></textarea>
     <div class="hint">前物販＝開演1時間後まで、後物販＝それ以降。同じ日に2公演あるときは、夜の回の開演2時間前で区切っています。</div>
   </div>
@@ -140,6 +149,14 @@ function fillShows(){
   shows.forEach(function(s){ if (now >= s.start - 2 * 3600000) pick = s; });
   if (pick) sel.value = pick.dt;
 }
+// チェキ券の枚数：前物販／後物販／回全体 を切り替える
+var phase = "all";
+var PHASE_LABEL = { pre: "前物販", post: "後物販", all: "回全体" };
+function setPhase(p){
+  phase = p;
+  [].forEach.call(document.querySelectorAll("#phaseSeg button"), function(b){ b.classList.toggle("on", b.getAttribute("data-p") === p); });
+  renderShow();
+}
 function renderShow(){
   if (!data) return;
   var dt = document.getElementById("fShow").value;
@@ -152,15 +169,17 @@ function renderShow(){
     var w = showOfSale(s[0]); if (!w || w.show.dt !== dt) return;
     by[cast][w.phase] += s[2];
   });
-  var tp = 0, tq = 0, h = '<tr><th>キャスト</th><th>前物販</th><th>後物販</th><th>計</th></tr>', lines = [];
+  var sum = 0, h = '<tr><th>キャスト</th><th>' + PHASE_LABEL[phase] + 'のチェキ券</th></tr>', lines = [];
   order.forEach(function(c){
-    var b = by[c], t = b.pre + b.post; tp += b.pre; tq += b.post;
-    h += '<tr><td>' + esc(c) + '</td><td class="num">' + b.pre + '</td><td class="num">' + b.post + '</td><td class="num"><b>' + t + '</b></td></tr>';
+    var b = by[c], t = phase === "pre" ? b.pre : phase === "post" ? b.post : b.pre + b.post;
+    sum += t;
+    h += '<tr><td>' + esc(c) + '</td><td class="num"><b>' + t + '</b> 枚</td></tr>';
     if (t > 0) lines.push(c + "  " + t + "枚");
   });
-  h += '<tr class="tot"><td>合計</td><td class="num">' + tp + '</td><td class="num">' + tq + '</td><td class="num">' + (tp + tq) + '</td></tr>';
+  h += '<tr class="tot"><td>合計</td><td class="num">' + sum + ' 枚</td></tr>';
   document.getElementById("showCheki").innerHTML = h;
   document.getElementById("copyText").value = lines.join("\n");
+  document.getElementById("copyTitle").textContent = "連絡用（" + PHASE_LABEL[phase] + "・名前と枚数）";
 }
 function copyList(){
   var ta = document.getElementById("copyText"), btn = document.getElementById("copyBtn");
