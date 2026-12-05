@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-stock-by-show";
+var CODE_REVISION = "2026-12-05-daybefore-1206";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2119,6 +2119,7 @@ var MIGRATIONS = [
       }
       Logger.log("⚠️ T-037 が見つかりません");
     } },
+  { id: "2026-12-05-daybefore-drafts-1206",        run: function(){ draftDayOfMails("12/6(日) 13:00", { dayBefore: true }); draftDayOfMails("12/6(日) 18:30", { dayBefore: true }); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2201,6 +2202,7 @@ function offerSsSeatDraft(resNo) {
 // 公演当日のご来場確認メールを Gmail 下書きで作る（送信しない）。送信元は CONFIG.mail.from（Gmail の送信元に登録済みの場合）
 //   対象：その公演の「本予約済み」の予約。同じメールアドレスの予約はまとめて1通にする
 //   メールアドレスのない予約は下書きを作らず、シート「当日確認メール」に「要個別連絡」と書く（作った下書きの一覧も同じシートに残す）
+//   opts.dayBefore：前日に送る「明日のご来場のご案内」にする
 //   opts.resNos：この予約番号だけを対象にする　opts.lead：本文の冒頭に入れる文　opts.noLog：シートに記録しない
 function draftDayOfMails(showDt, opts) {
   opts = opts || {};
@@ -2222,7 +2224,7 @@ function draftDayOfMails(showDt, opts) {
     groups[k].items.push(t);
   }
   var log = [["予約番号", "お名前", "取り扱いキャスト", "席種", "枚数", "状態"]];
-  var opts = mailOptions();
+  var mailOpts = mailOptions();   // 引数 opts を上書きしないよう別名にする
   order.forEach(function(k){
     var g = groups[k], first = g.items[0], hasSS = false, total = 0;
     var lines = g.items.map(function(t){
@@ -2235,7 +2237,8 @@ function draftDayOfMails(showDt, opts) {
     var body = first.name + " 様\n\n" +
       "この度は BSD presents 舞台「" + CONFIG.title + "」にご予約いただき、誠にありがとうございます。\n" +
       (opts.lead ? opts.lead + "\n" : "") +
-      "いよいよ本日の公演となりました。ご予約内容を改めてご案内いたします。\n\n" +
+      (opts.dayBefore ? "いよいよ明日の公演となりました。ご予約内容を改めてご案内いたします。\n\n"
+                      : "いよいよ本日の公演となりました。ご予約内容を改めてご案内いたします。\n\n") +
       "━━━━━━━━━━━━━━━━━━━━\n" +
       "公演日時　：" + showDt + "（開場 " + doorsOpenTime(showDt) + "）\n" +
       "会場　　　：" + CONFIG.venue + "\n" +
@@ -2251,15 +2254,15 @@ function draftDayOfMails(showDt, opts) {
       (hasSS ? "・SS席の特典「非売品・役者ブロマイド」は受付にてお渡しいたします。\n" : "") +
       "・" + CONFIG.payment.goods + "\n\n" +
       "ご都合が悪くなった場合は、お手数ですがこのメールにご返信ください。\n" +
-      "本日、劇場にてお待ちしております。";
-    GmailApp.createDraft(g.mail, "【" + CONFIG.title + "】本日のご来場のご案内（" + showDt + "）", withSignature(body), opts);
+      (opts.dayBefore ? "明日、劇場にてお待ちしております。" : "本日、劇場にてお待ちしております。");
+    GmailApp.createDraft(g.mail, "【" + CONFIG.title + "】" + (opts.dayBefore ? "明日" : "本日") + "のご来場のご案内（" + showDt + "）", withSignature(body), mailOpts);
     g.items.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "下書き作成済み"]); });
   });
   noMail.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "要個別連絡（メールアドレスなし）"]); });
   if (opts.noLog) return { drafts: order.length, noMail: noMail.length };
   var sh = ss.getSheetByName("当日確認メール") || ss.insertSheet("当日確認メール");
   var start = sh.getLastRow() + (sh.getLastRow() ? 2 : 1);
-  sh.getRange(start, 1).setValue(showDt + "　下書き " + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
+  sh.getRange(start, 1).setValue(showDt + (opts.dayBefore ? "　前日確認" : "") + "　下書き " + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
   sh.getRange(start + 1, 1, log.length, log[0].length).setValues(log);
   styleHeader(sh.getRange(start + 1, 1, 1, log[0].length));
   Logger.log("✅ " + showDt + " の当日確認メールを " + order.length + " 通下書きしました（メールなし " + noMail.length + " 件）");
