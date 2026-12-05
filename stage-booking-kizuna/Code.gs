@@ -1902,7 +1902,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-daybefore-1206";
+var CODE_REVISION = "2026-12-05-stock-show-sales";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -4080,7 +4080,8 @@ function getStockData() {
   var sales = [];   // 公演別の集計用（時刻・商品ID・数量だけ。個人情報なし）
   ld.forEach(function(r){
     if (!r[1]) return;
-    if (r[0] instanceof Date) sales.push([r[0].getTime(), String(r[1]), Number(r[4]) || 0]);
+    // [時刻, 商品ID, 数量, 小計, 現金か, 会計ID]
+    if (r[0] instanceof Date) sales.push([r[0].getTime(), String(r[1]), Number(r[4]) || 0, Number(r[5]) || 0, String(r[6]) === "現金" ? 1 : 0, String(r[7] || "")]);
     var id = String(r[1]), qty = Number(r[4]) || 0, sub = Number(r[5]) || 0, cash = String(r[6]) === "現金";
     soldBy[id] = (soldBy[id] || 0) + qty; amtBy[id] = (amtBy[id] || 0) + sub;
     var day = r[0] instanceof Date ? Utilities.formatDate(r[0], "Asia/Tokyo", "MM/dd（E）") : String(r[0]).slice(0, 10);

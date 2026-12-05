@@ -77,7 +77,7 @@ tr.tot td{font-weight:800;background:#FFF6CC}
     <div class="hint">前物販＝開演1時間後まで、後物販＝それ以降。同じ日に2公演あるときは、夜の回の開演2時間前で区切っています。</div>
   </div>
 
-  <h2>日別の売上</h2>
+  <h2>公演別の売上</h2>
   <div class="scroll"><table id="daily"></table></div>
 
   <h2>商品別の在庫・販売数</h2>
@@ -187,10 +187,24 @@ function render(){
   document.getElementById("cQty").textContent = s.qty + " 点";
   document.getElementById("cQtySub").textContent = "在庫の残り " + s.stockLeft + " 点（チェキ券を除く）";
 
-  var dh = '<tr><th>日付</th><th>会計数</th><th>販売数</th><th>現金</th><th>電子決済</th><th>合計</th></tr>';
-  if (!data.daily.length) dh += '<tr><td colspan="6" class="empty">まだ売上はありません</td></tr>';
-  data.daily.forEach(function(d){
-    dh += '<tr><td>' + esc(d.date) + '</td><td class="num">' + d.checkouts + '</td><td class="num">' + d.qty + '</td><td class="num">' + yen(d.cash) + '</td><td class="num">' + yen(d.card) + '</td><td class="num"><b>' + yen(d.total) + '</b></td></tr>';
+  // 公演別の売上（前物販＝開演1時間後まで／後物販＝それ以降。同日2公演は夜の回の開演2時間前で区切る）
+  var rowsBy = {}, keys = [];
+  (data.shows || []).forEach(function(sh){ rowsBy[sh.dt] = { label: sh.dt, ids: {}, qty: 0, cash: 0, card: 0, total: 0, pre: 0, post: 0 }; keys.push(sh.dt); });
+  var other = { label: "公演外", ids: {}, qty: 0, cash: 0, card: 0, total: 0, pre: 0, post: 0 };
+  (data.sales || []).forEach(function(x){
+    var w = showOfSale(x[0]), row = w ? rowsBy[w.show.dt] : other;
+    row.qty += x[2]; row.total += x[3]; row[x[4] ? "cash" : "card"] += x[3];
+    if (w) row[w.phase] += x[3];
+    if (x[5]) row.ids[x[5] + "|" + new Date(x[0]).getHours()] = true;
+  });
+  var list = keys.map(function(k){ return rowsBy[k]; }).filter(function(r){ return r.qty > 0; });
+  if (other.qty > 0) list.push(other);
+  var dh = '<tr><th>公演</th><th>会計数</th><th>販売数</th><th class="wide">前物販</th><th class="wide">後物販</th><th>現金</th><th>電子決済</th><th>合計</th></tr>';
+  if (!list.length) dh += '<tr><td colspan="8" class="empty">まだ売上はありません</td></tr>';
+  list.forEach(function(d){
+    dh += '<tr><td>' + esc(d.label) + '</td><td class="num">' + Object.keys(d.ids).length + '</td><td class="num">' + d.qty + '</td>' +
+      '<td class="num wide">' + yen(d.pre) + '</td><td class="num wide">' + yen(d.post) + '</td>' +
+      '<td class="num">' + yen(d.cash) + '</td><td class="num">' + yen(d.card) + '</td><td class="num"><b>' + yen(d.total) + '</b></td></tr>';
   });
   document.getElementById("daily").innerHTML = dh;
 
