@@ -1904,7 +1904,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-close-1207";
+var CODE_REVISION = "2026-12-06-torioki-capacity";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -3529,6 +3529,15 @@ function handleMessage(userId, text) {
           "枚数：" + result.seats + "\n\n" +
           "\ud83d\udccb 予約リストで確認\ud83d\udc47\n" + webUrl
         );
+      } else if (result.full) {
+        sendLineMessage(userId,
+          "\u274c 満席のため、取り置き予約を登録できませんでした\n\n" +
+          "お客様名：" + (result.guestName || "") + "\n" +
+          "公演日時：" + result.showDt + "\n" +
+          "席種：" + result.seatType + "　枚数：" + result.seats + "\n\n" +
+          "\ud83d\udcca " + result.showDt + " の残席\n" + result.availability + "\n\n" +
+          "空いている席種・公演でよければ、席種や公演日時を変えてもう一度送ってください。"
+        );
       } else {
         sendLineMessage(userId,
           "\u274c 取り置き予約の登録に失敗しました\n\n" +
@@ -3617,17 +3626,30 @@ function parseTorioki(text, castLabel, userId) {
         if (validShows[i] === data.showDt) { matchedShow = validShows[i]; break; }
       }
     }
-    if (!matchedShow) matchedShow = data.showDt; // 一致しなくてもそのまま登録
+    // 公演日時が分からないと残席を確かめられないので登録しない（以前は一致しなくてもそのまま登録していた）
+    if (!matchedShow) return { success: false, error: "公演日時「" + data.showDt + "」が見つかりません。" + validShows.join("／") + " のどれかで送ってください" };
 
-    var reservationNo = addTorioki(
-      castLabel,
-      data.guestName,
-      data.guestKana  || "",
-      matchedShow,
-      data.seats      || 1,
-      data.seatType   || defaultSeatType(),
-      data.note       || ""
-    );
+    // 取り置きも残席を確かめてから登録する（予約フォームと同じ席種ごとの上限）。同時に登録されないようロックする
+    var seatType = data.seatType || defaultSeatType(), seats = data.seats || 1;
+    var lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    var reservationNo;
+    try {
+      if (seatType !== "全通券") {
+        var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("予約一覧");
+        var left = remainingSeatsFor(sheet, matchedShow, -1, seatType);
+        if (left < seats) {
+          return { success: false, full: true, guestName: data.guestName, showDt: matchedShow, seatType: seatType, seats: seats,
+                   error: matchedShow + " の" + seatType + "は残り" + Math.max(left, 0) + "席のため、" + seats + "枚の取り置きは登録できませんでした",
+                   availability: seatAvailabilityLine(sheet, matchedShow) };
+        }
+      }
+      reservationNo = addTorioki(castLabel, data.guestName, data.guestKana || "", matchedShow, seats, seatType, data.note || "");
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
+    try { updateRemainingSeats(); updateFormAvailability(); } catch (err) { Logger.log("残席更新エラー: " + err.message); }
 
     return {
       success:       true,
@@ -3641,6 +3663,14 @@ function parseTorioki(text, castLabel, userId) {
   } catch(e) {
     return { success: false, error: e.message };
   }
+}
+
+// その公演の席種ごとの残席（取り置きが満席で登録できなかったときにキャストへ伝える）
+function seatAvailabilityLine(sheet, showDt) {
+  return CONFIG.seatTypes.filter(function(t){ return t.enabled !== false; }).map(function(t){
+    var n = remainingSeatsFor(sheet, showDt, -1, t.name);
+    return t.name + "：" + (n > 0 ? "残り" + n + "席" : "満席");
+  }).join("／");
 }
 
 function getCastNameByUserId(userId, castData) {
