@@ -1651,6 +1651,7 @@ function pendingSeatMoves(showDt) {
 // 残席（excludeRow の行は数えない。1始まりの行番号）
 //   seatType を渡すと、公演全体の残席と、その席種の残り（上限 − 予約済み）の少ない方を返す
 function remainingSeatsFor(sheet, showDt, excludeRow, seatType) {
+  if (showEnded(showDt)) return 0;   // 開演を過ぎた公演は受付終了（予約フォーム・取り置きとも確定にしない）
   var data = sheet.getDataRange().getValues();
   var hdr = data[0].map(String);
   var cShow = hdr.indexOf("公演日時"), cStatus = hdr.indexOf("ステータス"), cCount = hdr.indexOf("枚数"), cSeat = hdr.indexOf("席種");
@@ -1765,6 +1766,18 @@ function updateFormCastChoices() {
 // 残席表示（予約フォーム・予約サイト）
 //   15席以上＝余裕あり／11〜14席＝残りわずか／10席以下＝残り○席／0＝満席
 // ============================================================
+// 公演の開演時刻（ミリ秒）。開演を過ぎた公演は「受付終了」にする
+function showStartMs(dt) {
+  var m = String(dt).match(/^(\d{1,2})\/(\d{1,2}).*?(\d{1,2}):(\d{2})/);
+  if (!m) return 0;
+  var y = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy");
+  return new Date(y + "/" + m[1] + "/" + m[2] + " " + m[3] + ":" + m[4] + ":00 +0900").getTime();
+}
+function showEnded(dt) {
+  var t = showStartMs(dt);
+  return t > 0 && Date.now() >= t;
+}
+
 function availabilityLabel(n) {
   if (n <= 0)  return "満席";
   if (n >= 15) return "余裕あり";
@@ -1790,8 +1803,9 @@ function seatAvailability() {
     return {
       show: show.dt, booked: used, capacity: showCapacity(show.dt),
       seats: CONFIG.seatTypes.map(function(st){
-        var rem = Math.max(0, Math.min(left, seatCap(st.name, show.dt) - (bySeat[st.name] || 0) - (pending[st.name] || 0)));
-        return { seat: st.name, remaining: rem, label: availabilityLabel(rem),
+        var ended = showEnded(show.dt);
+        var rem = ended ? 0 : Math.max(0, Math.min(left, seatCap(st.name, show.dt) - (bySeat[st.name] || 0) - (pending[st.name] || 0)));
+        return { seat: st.name, remaining: rem, label: ended ? "受付終了" : availabilityLabel(rem),
                  booked: bySeat[st.name] || 0, cap: seatCap(st.name, show.dt), pending: pending[st.name] || 0 };
       })
     };
@@ -1869,7 +1883,7 @@ function availabilityText() {
     seatAvailability().map(function(s){
       return "・" + s.show + "　" + s.seats.map(function(x){ return x.seat + " " + x.label; }).join("／");
     }).join("\n") +
-    "\n※満席の席種へのお申し込みは、キャンセル待ち（仮予約）での受付となります。";
+    "\n※満席の席種へのお申し込みは、キャンセル待ち（仮予約）での受付となります。開演を過ぎた公演は受付を終了しています。";
 }
 
 // 予約フォームの「ご希望の公演日時」の説明欄に残席を表示する
@@ -1881,8 +1895,15 @@ function updateFormAvailability() {
   // 売上管理シートの「席種別の残席」表も一緒に更新（失敗してもフォームの更新は止めない）
   try { writeSeatSummary(); } catch (err) { Logger.log("席種別の残席表の更新エラー: " + err.message); }
   var form = FormApp.openById(PropertiesService.getScriptProperties().getProperty("FORM_ID"));
+  // 開演を過ぎた公演は「ご希望の公演日時」の選択肢から外す（1時間ごとに見直す。全公演が終わったら選択肢はそのまま）
+  var openShows = CONFIG.shows.filter(function(s){ return !showEnded(s.dt); }).map(function(s){ return s.dt; });
   form.getItems(FormApp.ItemType.LIST).forEach(function(item){
-    if (item.getTitle() === "ご希望の公演日時") item.setHelpText(availabilityText());
+    if (item.getTitle() !== "ご希望の公演日時") return;
+    item.setHelpText(availabilityText());
+    if (openShows.length) {
+      var li = item.asListItem(), now = li.getChoices().map(function(c){ return c.getValue(); });
+      if (now.join("|") !== openShows.join("|")) li.setChoiceValues(openShows);
+    }
   });
   CacheService.getScriptCache().remove("availability");
 }
@@ -1906,7 +1927,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-close-1208";
+var CODE_REVISION = "2026-12-06-ended-shows";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2126,6 +2147,7 @@ var MIGRATIONS = [
   { id: "2026-12-05-daybefore-drafts-1206",        run: function(){ draftDayOfMails("12/6(日) 13:00", { dayBefore: true }); draftDayOfMails("12/6(日) 18:30", { dayBefore: true }); } },
   { id: "2026-12-06-close-1207",                   run: function(){ updateFormAvailability(); updateRemainingSeats(); writeSeatSummary(); } },
   { id: "2026-12-06-close-1208",                   run: function(){ updateFormAvailability(); updateRemainingSeats(); writeSeatSummary(); } },
+  { id: "2026-12-06-ended-shows",                  run: function(){ updateFormAvailability(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
