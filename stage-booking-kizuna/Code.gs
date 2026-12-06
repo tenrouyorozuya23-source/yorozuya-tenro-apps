@@ -44,7 +44,9 @@ var CONFIG = {
     { dt: "12/6(日) 13:00", cap: 60 },
     { dt: "12/6(日) 18:30", cap: 60 },
     // 12/7 18:30：BSD 扱いの招待8名（A席）を取り置くため、A席の上限を 35 → 40 に上げる（12/4）
-    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "A席": 40 } },
+    // 12/7 18:30：全席満席で販売終了（12/6 運営判断）。上限を今の予約数に合わせる（SS 10・S 2・A 41）→ 予約サイト・フォームは全席「満席」
+    //   新しいお申し込みはキャンセル待ちになる。キャンセルが出るとその分だけ空き、キャンセル待ちの方が繰り上がる
+    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "SS席": 10, "S席": 2, "A席": 41 } },
     { dt: "12/8(火) 14:00", cap: 60 }
   ],
   doorsOpenMinutes: 30, // 開場は開演の30分前
@@ -1902,7 +1904,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-05-stock-show-sales";
+var CODE_REVISION = "2026-12-06-close-1207";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2120,6 +2122,7 @@ var MIGRATIONS = [
       Logger.log("⚠️ T-037 が見つかりません");
     } },
   { id: "2026-12-05-daybefore-drafts-1206",        run: function(){ draftDayOfMails("12/6(日) 13:00", { dayBefore: true }); draftDayOfMails("12/6(日) 18:30", { dayBefore: true }); } },
+  { id: "2026-12-06-close-1207",                   run: function(){ updateFormAvailability(); updateRemainingSeats(); writeSeatSummary(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
