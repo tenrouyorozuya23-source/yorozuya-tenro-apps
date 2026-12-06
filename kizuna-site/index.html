@@ -403,7 +403,7 @@ footer img{width:96px;opacity:.9;margin-bottom:6px}
       if (!li) return;
       var dl = li.querySelector(".av");
       dl.innerHTML = s.seats.map(function(x){
-        var c = x.label === "満席" ? "full" : x.label === "余裕あり" ? "ok" : "few";
+        var c = (x.label === "満席" || x.label === "受付終了") ? "full" : x.label === "余裕あり" ? "ok" : "few";
         return "<dt>" + x.seat.replace("席", "") + "</dt><dd class='" + c + "'>" + x.label + "</dd>";
       }).join("");
       dl.hidden = false;
