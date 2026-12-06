@@ -1927,7 +1927,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-ended-shows";
+var CODE_REVISION = "2026-12-06-yonaha";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2148,6 +2148,29 @@ var MIGRATIONS = [
   { id: "2026-12-06-close-1207",                   run: function(){ updateFormAvailability(); updateRemainingSeats(); writeSeatSummary(); } },
   { id: "2026-12-06-close-1208",                   run: function(){ updateFormAvailability(); updateRemainingSeats(); writeSeatSummary(); } },
   { id: "2026-12-06-ended-shows",                  run: function(){ updateFormAvailability(); } },
+  // 12/8 の與那覇様：R-106（A席2枚）は手違いで「キャンセル申請」になっていたので本予約に戻す。R-224（確認のための重複・SS席2枚）はキャンセル
+  //   どちらもお客様へのメールは送らない。代わりに R-105・R-106 の2件が確定している旨のご連絡を下書きで作る
+  { id: "2026-12-06-yonaha-fix",                   run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+      var d = sheet.getDataRange().getValues(), h = d[0].map(String);
+      var cNo = h.indexOf("予約番号"), cSt = h.indexOf("ステータス"), cCan = h.indexOf("キャンセル"), cNote = h.indexOf("備考");
+      for (var i = 1; i < d.length; i++) {
+        var no = String(d[i][cNo]);
+        if (no === "R-106" && String(d[i][cSt]) === "キャンセル申請") {
+          sheet.getRange(i + 1, cSt + 1).setValue(STATUS_CONFIRMED);
+          sheet.getRange(i + 1, cNote + 1).setValue("【12/6 手違いで「キャンセル申請」になっていたため本予約に戻し】" + (d[i][cNote] ? " " + d[i][cNote] : ""));
+        }
+        if (no === "R-224" && String(d[i][cSt]) !== "キャンセル") {
+          sheet.getRange(i + 1, cNote + 1).setValue("【12/6 R-105 と重複（確認のための申込）のためキャンセル・メールなし】" + (d[i][cNote] ? " " + d[i][cNote] : ""));
+          if (cCan >= 0) sheet.getRange(i + 1, cCan + 1).setValue(true);
+          sheet.getRange(i + 1, cSt + 1).setValue(STATUS_CONFIRMED);   // processCancelRow は「キャンセル申請」でも動くが、念のため通常の状態から処理する
+          processCancelRow(ss, sheet, i + 1, { noMail: true });
+        }
+      }
+      SpreadsheetApp.flush();
+      draftReservationConfirmation(["R-105", "R-106"]);
+      updateRemainingSeats(); updateAttendanceSheets(); writeSeatSummary();
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -4662,6 +4685,7 @@ function buildControlPanel() {
 // 予約一覧の1行をキャンセルにする（ステータス変更・グレーアウト・受付表と残席の更新・キャストとお客様への通知・繰り上げ）
 //   すでにキャンセル済みの行は何もしない。戻り値：処理したら true
 //   opts.mailResNo：お客様へのキャンセルメールに書く予約番号（お客様の控えの番号が予約一覧と違うとき）
+//   opts.noMail：お客様へのキャンセルメールを送らない
 function processCancelRow(ss, sheet, row, opts) {
   opts = opts || {};
   var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
@@ -4692,7 +4716,7 @@ function processCancelRow(ss, sheet, row, opts) {
   if (castLabel) {
     try { notifyCancelTocast(castLabel, guestName, resNo, showDt); } catch (err) { Logger.log("キャスト通知エラー: " + err.message); }
   }
-  try { sendCancelMail(get("mail"), guestName, opts.mailResNo || resNo, showDt, get("seat"), get("count")); }
+  if (!opts.noMail) try { sendCancelMail(get("mail"), guestName, opts.mailResNo || resNo, showDt, get("seat"), get("count")); }
   catch (err) { Logger.log("キャンセルメール送信エラー: " + err.message); }
   if (showDt) { try { promoteWaitlist(showDt); } catch (err) { Logger.log("繰り上げエラー: " + err.message); } }
   Logger.log("✅ " + resNo + " をキャンセルにしました");
