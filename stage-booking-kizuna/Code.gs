@@ -1927,7 +1927,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-torioki-showkey";
+var CODE_REVISION = "2026-12-06-send-1207";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2171,6 +2171,8 @@ var MIGRATIONS = [
       draftReservationConfirmation(["R-105", "R-106"]);
       updateRemainingSeats(); updateAttendanceSheets(); writeSeatSummary();
     } },
+  // 12/7 18:30 の前日確認メールを送信（運営の指示：下書きにせず info.tenrou.event@gmail.com から送る）。キャンセル待ちの R-182 は送らず、状況のお知らせを下書き
+  { id: "2026-12-06-send-daybefore-1207",          run: function(){ draftDayOfMails("12/7(月) 18:30", { dayBefore: true, send: true }); draftWaitlistNotice("R-182"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2253,7 +2255,7 @@ function offerSsSeatDraft(resNo) {
 // 公演当日のご来場確認メールを Gmail 下書きで作る（送信しない）。送信元は CONFIG.mail.from（Gmail の送信元に登録済みの場合）
 //   対象：その公演の「本予約済み」の予約。同じメールアドレスの予約はまとめて1通にする
 //   メールアドレスのない予約は下書きを作らず、シート「当日確認メール」に「要個別連絡」と書く（作った下書きの一覧も同じシートに残す）
-//   opts.dayBefore：前日に送る「明日のご来場のご案内」にする
+//   opts.dayBefore：前日に送る「明日のご来場のご案内」にする　opts.send：下書きにせず送信する（運営の指示があったときだけ）
 //   opts.resNos：この予約番号だけを対象にする　opts.lead：本文の冒頭に入れる文　opts.noLog：シートに記録しない
 function draftDayOfMails(showDt, opts) {
   opts = opts || {};
@@ -2306,18 +2308,58 @@ function draftDayOfMails(showDt, opts) {
       "・" + CONFIG.payment.goods + "\n\n" +
       "ご都合が悪くなった場合は、お手数ですがこのメールにご返信ください。\n" +
       (opts.dayBefore ? "明日、劇場にてお待ちしております。" : "本日、劇場にてお待ちしております。");
-    GmailApp.createDraft(g.mail, "【" + CONFIG.title + "】" + (opts.dayBefore ? "明日" : "本日") + "のご来場のご案内（" + showDt + "）", withSignature(body), mailOpts);
-    g.items.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "下書き作成済み"]); });
+    var subject = "【" + CONFIG.title + "】" + (opts.dayBefore ? "明日" : "本日") + "のご来場のご案内（" + showDt + "）";
+    var state = "下書き作成済み";
+    if (opts.send && !mailOpts.from) {
+      // 指定の送信元（CONFIG.mail.from）が Gmail の送信元に登録されていないときは、別のアドレスから送らず下書きにする
+      GmailApp.createDraft(g.mail, subject, withSignature(body), mailOpts);
+      state = "送信元 " + CONFIG.mail.from + " が使えないため下書き";
+    } else if (opts.send) {
+      try { GmailApp.sendEmail(g.mail, subject, withSignature(body), mailOpts); state = "送信済み（" + (mailOpts.from || Session.getEffectiveUser().getEmail()) + "）"; }
+      catch (err) { state = "送信エラー：" + err.message; Logger.log("送信エラー " + g.mail + ": " + err.message); }
+    } else {
+      GmailApp.createDraft(g.mail, subject, withSignature(body), mailOpts);
+    }
+    g.items.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, state]); });
   });
   noMail.forEach(function(t){ log.push([t.resNo, t.name, t.cast, t.seat, t.count, "要個別連絡（メールアドレスなし）"]); });
   if (opts.noLog) return { drafts: order.length, noMail: noMail.length };
   var sh = ss.getSheetByName("当日確認メール") || ss.insertSheet("当日確認メール");
   var start = sh.getLastRow() + (sh.getLastRow() ? 2 : 1);
-  sh.getRange(start, 1).setValue(showDt + (opts.dayBefore ? "　前日確認" : "") + "　下書き " + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
+  sh.getRange(start, 1).setValue(showDt + (opts.dayBefore ? "　前日確認" : "") + (opts.send ? "　送信 " : "　下書き ") + order.length + " 通（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "MM/dd HH:mm") + " 作成）").setFontWeight("bold");
   sh.getRange(start + 1, 1, log.length, log[0].length).setValues(log);
   styleHeader(sh.getRange(start + 1, 1, 1, log[0].length));
   Logger.log("✅ " + showDt + " の当日確認メールを " + order.length + " 通下書きしました（メールなし " + noMail.length + " 件）");
   return { drafts: order.length, noMail: noMail.length };
+}
+
+// キャンセル待ちのお客様へ、前日時点の状況（まだお席をご用意できていないこと）をお知らせする下書き（送信しない）
+function draftWaitlistNotice(resNo) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("予約一覧");
+  var data = sheet.getDataRange().getValues(), hdr = data[0].map(String);
+  var c = function(n){ return hdr.indexOf(n); };
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i];
+    if (String(r[c("予約番号")]) !== resNo) continue;
+    var mail = String(r[c("メールアドレス")] || ""), name = String(r[c("お名前")] || ""), show = String(r[c("公演日時")]);
+    if (mail.indexOf("@") === -1) { Logger.log("⚠️ " + resNo + " はメールアドレスがありません"); return; }
+    var body = name + " 様\n\n" +
+      "この度は BSD presents 舞台「" + CONFIG.title + "」にお申し込みいただき、誠にありがとうございます。\n\n" +
+      "キャンセル待ちでお申し込みいただいている以下の公演について、現時点ではまだお席をご用意できておりません。\n\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n" +
+      "受付番号　：" + resNo + "（キャンセル待ち）\n" +
+      "公演日時　：" + show + "（開場 " + doorsOpenTime(show) + "）\n" +
+      "ご希望の席：" + r[c("席種")] + " × " + toSeatCount(r[c("枚数")]) + "枚\n" +
+      "取り扱い　：" + String(r[c("取り扱いキャスト")] || "").replace(/\s*【.+】/, "") + "\n" +
+      "━━━━━━━━━━━━━━━━━━━━\n\n" +
+      "本公演は全席満席となっております。キャンセルが出てお席をご用意できた場合は、改めて「ご予約確定」のメールをお送りいたします。\n" +
+      "※ご予約確定のメールが届くまでは、ご予約は確定しておりません。\n\n" +
+      "キャンセル待ちの取り消しをご希望の場合は、このメールにご返信ください。\n" +
+      "ご希望に添えず申し訳ございませんが、何卒よろしくお願い申し上げます。";
+    GmailApp.createDraft(mail, "【" + CONFIG.title + "】キャンセル待ちの状況のお知らせ（受付番号 " + resNo + "）", withSignature(body), mailOptions());
+    Logger.log("✅ " + resNo + " へのキャンセル待ちの状況の下書きを作りました");
+    return;
+  }
 }
 
 // 予約確認のお問い合わせへの返信を Gmail 下書きで作る（送信しない）。宛名・宛先は最初の予約番号の行から取る
