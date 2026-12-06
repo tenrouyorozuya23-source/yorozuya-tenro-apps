@@ -1194,7 +1194,7 @@ function setupSalesManagementSheet(ss) {
 }
 
 // フォームの説明文・送信後メッセージ
-var FORM_CONFIRMATION = "ご予約ありがとうございます！\nご入力のメールアドレスに「ご予約確定」のメールをお送りしました。\n満席の公演・席種はキャンセル待ち（仮予約）での受付となり、その旨のメールをお送りしています。";
+var FORM_CONFIRMATION = "お申し込みありがとうございます！\nご入力のメールアドレスに「ご予約確定」のメールをお送りしました。\n※送信のタイミングで満席になっていた場合は、ご予約をお受けできなかった旨のメールをお送りしています（キャンセル待ちの受付はしておりません）。";
 
 function formSeatText() {
   return CONFIG.seatTypes.map(function(st){
@@ -1209,7 +1209,8 @@ function formDescriptionText() {
     "【チケット】\n" + formSeatText() + "\n\n" +
     "【お支払い】\n" + CONFIG.payment.ticket + "\n" + CONFIG.payment.goods + "\n\n" +
     "【ご予約について】\n送信と同時にご予約が確定し、「ご予約確定」のメールが届きます。\n" +
-    "満席の公演・席種はキャンセル待ち（仮予約）での受付となり、お席が空き次第、ご予約確定のメールをお送りします。" +
+    "満席の公演・席種はお申し込みいただけません（キャンセル待ちの受付はしておりません）。下の「ご希望の公演日時」の残席をご確認のうえお申し込みください。\n" +
+    "全席満席の公演・開演を過ぎた公演は、公演日時の選択肢に表示されません。" +
     (isReservationOpen() ? "" : "\n\n【予約受付開始】" + CONFIG.reservationOpenLabel + "〜");
 }
 
@@ -1565,7 +1566,8 @@ function onFormSubmit(e) {
   try {
     waitlisted = showDt && seatType !== "全通券" &&
       remainingSeatsFor(sheet, showDt, targetRow, seatType) < (Number(seatCount) || 1);
-    if (colMap.status) sheet.getRange(targetRow, colMap.status).setValue(waitlisted ? STATUS_WAIT : STATUS_CONFIRMED);
+    // キャンセル待ちは受け付けない：満席なら「満席のため受付不可」にして席数に数えない
+    if (colMap.status) sheet.getRange(targetRow, colMap.status).setValue(waitlisted ? STATUS_FULL : STATUS_CONFIRMED);
     SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
@@ -1590,7 +1592,7 @@ function onFormSubmit(e) {
   // 残席更新
   try { updateRemainingSeats(); } catch(err) {}
 
-  addToDailyStack(e.response);
+  if (!waitlisted) addToDailyStack(e.response);   // お断りした申し込みはキャストへの予約通知に載せない
 
   // お客様へメール（本予約＝ご予約確定／満席＝キャンセル待ち受付）
   e.resNo = reservationNo; e.waitlisted = waitlisted;
@@ -1602,11 +1604,12 @@ function onFormSubmit(e) {
 // ============================================================
 var STATUS_CONFIRMED = "本予約済み";
 var STATUS_WAIT      = "キャンセル待ち";
+var STATUS_FULL      = "満席のため受付不可";   // 12/6〜：キャンセル待ちは受け付けず、満席の席種へのお申し込みはこの状態にしてお断りのメールを送る
 
 // 席数に数える予約か（キャンセル・キャンセル待ちは数えない）
 function countsAsSeat(status) {
   status = String(status || "");
-  return status !== "キャンセル" && status !== STATUS_WAIT;
+  return status !== "キャンセル" && status !== STATUS_WAIT && status !== STATUS_FULL;
 }
 
 function sameShow(a, b) {
@@ -1883,7 +1886,7 @@ function availabilityText() {
     seatAvailability().map(function(s){
       return "・" + s.show + "　" + s.seats.map(function(x){ return x.seat + " " + x.label; }).join("／");
     }).join("\n") +
-    "\n※満席の席種へのお申し込みは、キャンセル待ち（仮予約）での受付となります。開演を過ぎた公演は受付を終了しています。";
+    "\n※満席の席種へのお申し込みはお受けできません（キャンセル待ちの受付はしておりません）。全席満席の公演・開演を過ぎた公演は選択肢に表示されません。";
 }
 
 // 予約フォームの「ご希望の公演日時」の説明欄に残席を表示する
@@ -1895,8 +1898,10 @@ function updateFormAvailability() {
   // 売上管理シートの「席種別の残席」表も一緒に更新（失敗してもフォームの更新は止めない）
   try { writeSeatSummary(); } catch (err) { Logger.log("席種別の残席表の更新エラー: " + err.message); }
   var form = FormApp.openById(PropertiesService.getScriptProperties().getProperty("FORM_ID"));
-  // 開演を過ぎた公演は「ご希望の公演日時」の選択肢から外す（1時間ごとに見直す。全公演が終わったら選択肢はそのまま）
-  var openShows = CONFIG.shows.filter(function(s){ return !showEnded(s.dt); }).map(function(s){ return s.dt; });
+  // 開演を過ぎた公演・全席満席の公演は「ご希望の公演日時」の選択肢から外す（予約・キャンセルのたびと1時間ごとに見直す。選べる公演が無くなったら選択肢はそのまま）
+  // 全席満席の公演も選択肢から外す（キャンセル待ちは受け付けないため）
+  var av = {}; seatAvailability().forEach(function(a){ av[a.show] = a.seats.some(function(x){ return x.remaining > 0; }); });
+  var openShows = CONFIG.shows.filter(function(s){ return !showEnded(s.dt) && av[s.dt]; }).map(function(s){ return s.dt; });
   form.getItems(FormApp.ItemType.LIST).forEach(function(item){
     if (item.getTitle() !== "ご希望の公演日時") return;
     item.setHelpText(availabilityText());
@@ -1927,7 +1932,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-send-1207";
+var CODE_REVISION = "2026-12-06-no-waitlist";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2173,6 +2178,7 @@ var MIGRATIONS = [
     } },
   // 12/7 18:30 の前日確認メールを送信（運営の指示：下書きにせず info.tenrou.event@gmail.com から送る）。キャンセル待ちの R-182 は送らず、状況のお知らせを下書き
   { id: "2026-12-06-send-daybefore-1207",          run: function(){ draftDayOfMails("12/7(月) 18:30", { dayBefore: true, send: true }); draftWaitlistNotice("R-182"); } },
+  { id: "2026-12-06-no-waitlist",                  run: function(){ fix_formText(); updateFormAvailability(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -5401,7 +5407,7 @@ function sendReservationReceivedMail(response, reservationNo, waitlisted, late) 
     seat: a["席種"] || "", count: toSeatCount(a["枚数"]), resNo: reservationNo, cast: a["取り扱いキャスト"] || ""
   };
   r.late = !!late;
-  if (waitlisted) sendWaitlistMail(r);
+  if (waitlisted) sendFullRejectMail(r);
   else sendBookingConfirmedMail(r, false);
 }
 
@@ -5440,6 +5446,29 @@ function sendBookingConfirmedMail(r, promoted) {
     "ご予約内容の変更・キャンセルは、このメールへの返信または取り扱いキャストまでご連絡ください。\n" +
     mailFooter();
   sendMail(r.mail, "【" + CONFIG.title + "】ご予約確定のお知らせ（予約番号 " + r.resNo + "）", body);
+}
+
+// 満席のためお受けできなかったお申し込みへのメール（キャンセル待ちは受け付けない）
+function sendFullRejectMail(r) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("予約一覧");
+  var others = CONFIG.shows.filter(function(s){ return !showEnded(s.dt) && !sameShow(s.dt, r.show); }).map(function(s){
+    return "・" + s.dt + "　" + seatAvailabilityLine(sheet, s.dt);
+  }).filter(function(l){ return l.indexOf("残り") !== -1; });
+  var body =
+    r.name + " 様\n\n" +
+    "この度は「" + CONFIG.title + "」にお申し込みいただき、誠にありがとうございます。\n" +
+    "大変申し訳ございませんが、お申し込みの公演・席種はお申し込みの時点で満席となっていたため、ご予約をお受けできませんでした。\n" +
+    "（キャンセル待ちの受付は行っておりません。このお申し込みでご予約は確定しておりません）\n\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n" +
+    "公演日時：" + r.show + "\n" +
+    "席種　　：" + r.seat + " × " + toSeatCount(r.count) + "枚\n" +
+    "この公演の残席：" + seatAvailabilityLine(sheet, r.show) + "\n" +
+    "━━━━━━━━━━━━━━━━━━━━\n\n" +
+    (others.length ? "お席に空きのあるほかの公演（" + Utilities.formatDate(new Date(), "Asia/Tokyo", "M/d HH:mm") + " 時点）\n" + others.join("\n") + "\n\n" +
+                     "ご希望の場合は、お手数ですが予約フォームから改めてお申し込みください。\n" : "") +
+    "ご不明な点は、このメールへの返信または取り扱いキャストまでご連絡ください。\n" +
+    mailFooter();
+  sendMail(r.mail, "【" + CONFIG.title + "】満席のためご予約をお受けできませんでした（" + r.show + "）", body);
 }
 
 // キャンセル待ち（仮予約）受付メール
