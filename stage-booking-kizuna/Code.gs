@@ -46,10 +46,10 @@ var CONFIG = {
     // 12/7 18:30：BSD 扱いの招待8名（A席）を取り置くため、A席の上限を 35 → 40 に上げる（12/4）
     // 12/7 18:30：全席満席で販売終了（12/6 運営判断）。上限を今の予約数に合わせる（SS 10・S 2・A 41）→ 予約サイト・フォームは全席「満席」
     //   新しいお申し込みはキャンセル待ちになる。キャンセルが出るとその分だけ空き、キャンセル待ちの方が繰り上がる
-    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "SS席": 10, "S席": 2, "A席": 41 } },
+    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "SS席": 10, "S席": 2, "A席": 44 } },   // 12/6 夜：A席を3席増席（R-260・R-261・R-263 を確定）
     // 12/8 14:00：全席満席で販売終了（12/6 運営判断）。上限を本予約の数に合わせる（SS 10・S 11・A 29）→ 予約サイト・フォームは全席「満席」
     //   キャンセル申請中の R-106・R-224 は上限に含めない（キャンセルが確定しても空席にしない）。新しいお申し込みはキャンセル待ちになる
-    { dt: "12/8(火) 14:00", cap: 60, seatCaps: { "SS席": 10, "S席": 11, "A席": 29 } }
+    { dt: "12/8(火) 14:00", cap: 60, seatCaps: { "SS席": 10, "S席": 11, "A席": 30 } }   // 12/6 夜：A席を1席増席（R-262 を確定）
   ],
   doorsOpenMinutes: 30, // 開場は開演の30分前
 
@@ -1932,7 +1932,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-no-waitlist";
+var CODE_REVISION = "2026-12-06-confirm-waitlist-A";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2179,6 +2179,7 @@ var MIGRATIONS = [
   // 12/7 18:30 の前日確認メールを送信（運営の指示：下書きにせず info.tenrou.event@gmail.com から送る）。キャンセル待ちの R-182 は送らず、状況のお知らせを下書き
   { id: "2026-12-06-send-daybefore-1207",          run: function(){ draftDayOfMails("12/7(月) 18:30", { dayBefore: true, send: true }); draftWaitlistNotice("R-182"); } },
   { id: "2026-12-06-no-waitlist",                  run: function(){ fix_formText(); updateFormAvailability(); } },
+  { id: "2026-12-06-confirm-waitlist-A",           run: function(){ confirmWaitlisted(["R-260", "R-261", "R-262", "R-263"]); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2337,6 +2338,31 @@ function draftDayOfMails(showDt, opts) {
   styleHeader(sh.getRange(start + 1, 1, 1, log[0].length));
   Logger.log("✅ " + showDt + " の当日確認メールを " + order.length + " 通下書きしました（メールなし " + noMail.length + " 件）");
   return { drafts: order.length, noMail: noMail.length };
+}
+
+// 増席したキャンセル待ちを本予約にして、ご予約確定（繰り上げ）のメールを送る。キャンセル待ち以外の行は変えない
+function confirmWaitlisted(resNos) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+  var data = sheet.getDataRange().getValues(), hdr = data[0].map(String);
+  var c = function(n){ return hdr.indexOf(n); };
+  var shows = {}, done = [];
+  for (var i = 1; i < data.length; i++) {
+    var r = data[i], no = String(r[c("予約番号")]);
+    if (resNos.indexOf(no) === -1 || String(r[c("ステータス")]) !== STATUS_WAIT) continue;
+    sheet.getRange(i + 1, c("ステータス") + 1).setValue(STATUS_CONFIRMED);
+    var note = String(r[c("備考")] || "");
+    sheet.getRange(i + 1, c("備考") + 1).setValue("【" + Utilities.formatDate(new Date(), "Asia/Tokyo", "M/d") + " 増席によりキャンセル待ちから確定】" + (note ? " " + note : ""));
+    try {
+      sendBookingConfirmedMail({ mail: r[c("メールアドレス")], name: r[c("お名前")], show: r[c("公演日時")], seat: r[c("席種")],
+                                 count: toSeatCount(r[c("枚数")]), resNo: no, cast: r[c("取り扱いキャスト")] }, true);
+    } catch (err) { Logger.log("確定メール送信エラー " + no + ": " + err.message); }
+    shows[String(r[c("公演日時")])] = true; done.push(no);
+  }
+  SpreadsheetApp.flush();
+  Object.keys(shows).forEach(function(dt){ try { updateSingleAttendanceSheet(ss, dt); } catch (err) {} });
+  updateRemainingSeats(); updateFormAvailability();
+  Logger.log("✅ 増席で確定：" + done.join("・"));
+  return done;
 }
 
 // キャンセル待ちのお客様へ、前日時点の状況（まだお席をご用意できていないこと）をお知らせする下書き（送信しない）
