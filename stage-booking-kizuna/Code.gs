@@ -46,7 +46,7 @@ var CONFIG = {
     // 12/7 18:30：BSD 扱いの招待8名（A席）を取り置くため、A席の上限を 35 → 40 に上げる（12/4）
     // 12/7 18:30：全席満席で販売終了（12/6 運営判断）。上限を今の予約数に合わせる（SS 10・S 2・A 41）→ 予約サイト・フォームは全席「満席」
     //   新しいお申し込みはキャンセル待ちになる。キャンセルが出るとその分だけ空き、キャンセル待ちの方が繰り上がる
-    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "SS席": 10, "S席": 2, "A席": 44 } },   // 12/6 夜：A席を3席増席（R-260・R-261・R-263 を確定）
+    { dt: "12/7(月) 18:30", cap: 60, seatCaps: { "SS席": 10, "S席": 2, "A席": 45 } },   // 12/6 夜：A席を3席増席（R-260・R-261・R-263 を確定）＋R-182 の仮確保で1席
     // 12/8 14:00：全席満席で販売終了（12/6 運営判断）。上限を本予約の数に合わせる（SS 10・S 11・A 29）→ 予約サイト・フォームは全席「満席」
     //   キャンセル申請中の R-106・R-224 は上限に含めない（キャンセルが確定しても空席にしない）。新しいお申し込みはキャンセル待ちになる
     { dt: "12/8(火) 14:00", cap: 60, seatCaps: { "SS席": 10, "S席": 11, "A席": 30 } }   // 12/6 夜：A席を1席増席（R-262 を確定）
@@ -1932,7 +1932,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-confirm-waitlist-A";
+var CODE_REVISION = "2026-12-07-R182-hold-A";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2180,6 +2180,22 @@ var MIGRATIONS = [
   { id: "2026-12-06-send-daybefore-1207",          run: function(){ draftDayOfMails("12/7(月) 18:30", { dayBefore: true, send: true }); draftWaitlistNotice("R-182"); } },
   { id: "2026-12-06-no-waitlist",                  run: function(){ fix_formText(); updateFormAvailability(); } },
   { id: "2026-12-06-confirm-waitlist-A",           run: function(){ confirmWaitlisted(["R-260", "R-261", "R-262", "R-263"]); } },
+  // R-182（12/7 SS席のキャンセル待ち）：A席で1席確保。来場かキャンセルかはお客様のご返事次第。運営から個別に連絡済みのためメールは送らない
+  { id: "2026-12-07-R182-hold-A",                  run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+      var d = sheet.getDataRange().getValues(), h = d[0].map(String);
+      var c = function(n){ return h.indexOf(n); };
+      for (var i = 1; i < d.length; i++) {
+        if (String(d[i][c("予約番号")]) !== "R-182" || String(d[i][c("ステータス")]) !== STATUS_WAIT) continue;
+        sheet.getRange(i + 1, c("席種") + 1).setValue("A席");
+        sheet.getRange(i + 1, c("ステータス") + 1).setValue(STATUS_CONFIRMED);
+        var note = String(d[i][c("備考")] || "");
+        sheet.getRange(i + 1, c("備考") + 1).setValue("【12/7 SS席のキャンセル待ち→A席で仮確保。A席で来場かキャンセルかはご返事待ち（運営から個別に連絡済み）】" + (note ? " " + note : ""));
+        SpreadsheetApp.flush();
+        try { updateSingleAttendanceSheet(ss, String(d[i][c("公演日時")])); } catch (err) {}
+      }
+      updateRemainingSeats(); updateFormAvailability();
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
