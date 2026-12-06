@@ -1927,7 +1927,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-06-yonaha";
+var CODE_REVISION = "2026-12-06-torioki-showkey";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -3673,6 +3673,12 @@ function parseTorioki(text, castLabel, userId) {
       for (var i = 0; i < validShows.length; i++) {
         if (validShows[i] === data.showDt) { matchedShow = validShows[i]; break; }
       }
+    }
+    // 書き方の揺れ（曜日違い・全角かっこ・「13時」「13;00」など）は、月・日・時・分が同じ公演に合わせる
+    if (!matchedShow) {
+      var sk = function(t){ var m = String(t).normalize("NFKC").replace(/\s/g, "").match(/^(\d{1,2})\/(\d{1,2}).*?(\d{1,2})[:;時](\d{2})?/); return m ? [+m[1], +m[2], +m[3], +(m[4] || 0)].join("-") : ""; };
+      var want = sk(data.showDt);
+      for (var i = 0; want && i < validShows.length; i++) if (sk(validShows[i]) === want) { matchedShow = validShows[i]; break; }
     }
     // 公演日時が分からないと残席を確かめられないので登録しない（以前は一致しなくてもそのまま登録していた）
     if (!matchedShow) return { success: false, error: "公演日時「" + data.showDt + "」が見つかりません。" + validShows.join("／") + " のどれかで送ってください" };
