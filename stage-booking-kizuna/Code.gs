@@ -910,13 +910,11 @@ function setupAttendanceSheet(ss, show) {
   _r13.setValue(CONFIG.title + "　受付表");
   _r13.setFontSize(14);
   _r13.setFontWeight("bold");
-  sheet.getRange("A2").setValue(show.dt + "　定員：" + show.cap + "名");
 
   // 集計行（2・3行目）はsetupAttendanceSheetの後半で設定するため省略
 
   // ===== 使い方ガイド（1行目）=====
   sheet.getRange("A1").setValue(CONFIG.title + "　受付表").setFontSize(14).setFontWeight("bold");
-  sheet.getRange("A2").setValue(show.dt + "　定員：" + show.cap + "名");
   // 検索ガイド
   sheet.getRange("G1").setValue("🔍 検索方法").setFontWeight("bold").setFontColor("#185FA5");
   sheet.getRange("H1").setValue("Ctrl+F（⌘+F）でシート内検索 | 予約番号・名前で素早く検索できます").setFontColor("#6B6B67");
@@ -924,28 +922,7 @@ function setupAttendanceSheet(ss, show) {
   sheet.getRange("H2").setValue("操作パネルから「予約番号順」または「ふりがな順」に並び替えできます").setFontColor("#6B6B67");
 
   // ===== 集計行（再設定）=====
-  var sumRow = sheet.getRange("A3");
-  sumRow.setValue("集計");
-  sumRow.setFontWeight("bold");
-
-  // 来場人数（現金またはクレカにチェックがある行の枚数合計）
-  sheet.getRange("B3").setFormula('=SUMPRODUCT((H5:H1000=TRUE)+(I5:I1000=TRUE)>0,E5:E1000)');
-  sheet.getRange("B2").setValue("来場枚数").setFontWeight("bold").setFontColor("#0F6E56");
-  // 来場人数（チェックが入っている行数）
-  sheet.getRange("C3").setFormula('=COUNTIF(H5:H1000,TRUE)+COUNTIF(I5:I1000,TRUE)-COUNTIFS(H5:H1000,TRUE,I5:I1000,TRUE)');
-  sheet.getRange("C2").setValue("来場者数").setFontWeight("bold").setFontColor("#0F6E56");
-  // 合計枚数
-  sheet.getRange("D3").setFormula('=SUM(E5:E1000)');
-  sheet.getRange("D2").setValue("合計枚数").setFontWeight("bold").setFontColor("#185FA5");
-  // 未着枚数（合計 - 来場）
-  sheet.getRange("E3").setFormula('=D3-B3');
-  sheet.getRange("E2").setValue("未着枚数").setFontWeight("bold").setFontColor("#A32D2D");
-  // 未着人数
-  sheet.getRange("F3").setFormula('=COUNTA(B5:B1000)-C3');
-  sheet.getRange("F2").setValue("未着者数").setFontWeight("bold").setFontColor("#A32D2D");
-
-  sheet.getRange("A2:F3").setBackground("#F0EEE9");
-  sheet.getRange("A3:F3").setFontWeight("bold");
+  setAttendanceSummary(sheet, show.dt);
 
   // 列構成：# | 予約番号 | お名前 | ふりがな | キャスト | 枚数 | 席種 | ステータス | 現金 | クレカ | 備考・要望
   var headers = ["#","予約番号","お名前","ふりがな","取り扱いキャスト","枚数","席種","ステータス","現金","クレカ","備考・要望"];
@@ -1932,7 +1909,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-07-R182-hold-A";
+var CODE_REVISION = "2026-12-07-attendance-summary";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2196,6 +2173,7 @@ var MIGRATIONS = [
       }
       updateRemainingSeats(); updateFormAvailability();
     } },
+  { id: "2026-12-07-attendance-summary",           run: function(){ updateAttendanceSheets(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2892,11 +2870,31 @@ function fillMissingTimestamps() {
   return { filled: filled, blank: blank.length - filled };
 }
 
+// 受付表の上の集計欄（2・3行目）。列：A # | B 予約番号 | C お名前 | D ふりがな | E キャスト | F 枚数 | G 席種 | H ステータス | I 現金 | J クレカ
+//   以前は列を1つ足す前の位置（枚数＝E列、チェック＝H・I列）を見ていたため、合計枚数・来場枚数が0のままだった
+//   来場は「ステータスが受付済み」で数える（受付アプリで受付すると受付済みになる）
+function setAttendanceSummary(sheet, showDt) {
+  var n = 1000;
+  sheet.getRange("A2").setValue(showDt + "　定員：" + showCapacity(showDt) + "名");
+  sheet.getRange("B2:F2").setValues([["来場枚数", "来場者数", "合計枚数", "未着枚数", "未着者数"]]).setFontWeight("bold");
+  sheet.getRange("A3").setValue("集計");
+  sheet.getRange("B3:F3").setFormulas([[
+    '=SUMIF(H5:H' + n + ',"受付済み",F5:F' + n + ')',
+    '=COUNTIF(H5:H' + n + ',"受付済み")',
+    '=SUM(F5:F' + n + ')',
+    '=D3-B3',
+    '=COUNTA(B5:B' + n + ')-C3'
+  ]]);
+  sheet.getRange("A2:F3").setBackground("#F0EEE9");
+  sheet.getRange("A3:F3").setFontWeight("bold");
+}
+
 // 特定公演の受付表のみ更新（フォーム送信時に使用）
 function updateSingleAttendanceSheet(ss, showDt) {
   var sheetName = "受付_" + showDt.replace(/[\/:() ]/g,"").replace(/\u3000/g,"");
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet) return;
+  try { setAttendanceSummary(sheet, showDt); } catch (err) { Logger.log("集計欄の更新エラー: " + err.message); }
 
   var resSheet      = ss.getSheetByName("予約一覧");
   var reservations  = resSheet.getDataRange().getValues();
