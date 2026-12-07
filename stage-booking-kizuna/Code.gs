@@ -1909,7 +1909,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-07-attendance-summary";
+var CODE_REVISION = "2026-12-07-send-1208";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2174,6 +2174,8 @@ var MIGRATIONS = [
       updateRemainingSeats(); updateFormAvailability();
     } },
   { id: "2026-12-07-attendance-summary",           run: function(){ updateAttendanceSheets(); } },
+  // 12/8 14:00 の前日確認メールを送信（運営の指示）。info.tenrou.event@gmail.com が送信元に未登録なら、予約システムのアカウントから送る（返信先は info）
+  { id: "2026-12-07-send-daybefore-1208",          run: function(){ draftDayOfMails("12/8(火) 14:00", { dayBefore: true, send: true, allowFallback: true }); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2257,6 +2259,7 @@ function offerSsSeatDraft(resNo) {
 //   対象：その公演の「本予約済み」の予約。同じメールアドレスの予約はまとめて1通にする
 //   メールアドレスのない予約は下書きを作らず、シート「当日確認メール」に「要個別連絡」と書く（作った下書きの一覧も同じシートに残す）
 //   opts.dayBefore：前日に送る「明日のご来場のご案内」にする　opts.send：下書きにせず送信する（運営の指示があったときだけ）
+//   opts.allowFallback：送信元 CONFIG.mail.from が使えないときも、予約システムのアカウントから送る（返信先は CONFIG.mail.from）
 //   opts.resNos：この予約番号だけを対象にする　opts.lead：本文の冒頭に入れる文　opts.noLog：シートに記録しない
 function draftDayOfMails(showDt, opts) {
   opts = opts || {};
@@ -2311,7 +2314,7 @@ function draftDayOfMails(showDt, opts) {
       (opts.dayBefore ? "明日、劇場にてお待ちしております。" : "本日、劇場にてお待ちしております。");
     var subject = "【" + CONFIG.title + "】" + (opts.dayBefore ? "明日" : "本日") + "のご来場のご案内（" + showDt + "）";
     var state = "下書き作成済み";
-    if (opts.send && !mailOpts.from) {
+    if (opts.send && !mailOpts.from && !opts.allowFallback) {
       // 指定の送信元（CONFIG.mail.from）が Gmail の送信元に登録されていないときは、別のアドレスから送らず下書きにする
       GmailApp.createDraft(g.mail, subject, withSignature(body), mailOpts);
       state = "送信元 " + CONFIG.mail.from + " が使えないため下書き";
