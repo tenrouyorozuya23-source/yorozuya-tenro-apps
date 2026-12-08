@@ -1909,7 +1909,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-07-send-1208";
+var CODE_REVISION = "2026-12-08-realign";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2176,6 +2176,7 @@ var MIGRATIONS = [
   { id: "2026-12-07-attendance-summary",           run: function(){ updateAttendanceSheets(); } },
   // 12/8 14:00 の前日確認メールを送信（運営の指示）。info.tenrou.event@gmail.com が送信元に未登録なら、予約システムのアカウントから送る（返信先は info）
   { id: "2026-12-07-send-daybefore-1208",          run: function(){ draftDayOfMails("12/8(火) 14:00", { dayBefore: true, send: true, allowFallback: true }); } },
+  { id: "2026-12-08-realign-columns",              run: function(){ realignReservationColumns("1G3Ekp2s4JhvULRGzQ8pl3afxKEShi5aA"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -2360,6 +2361,53 @@ function confirmWaitlisted(resNos) {
   updateRemainingSeats(); updateFormAvailability();
   Logger.log("✅ 増席で確定：" + done.join("・"));
   return done;
+}
+
+// 予約一覧の A〜H列（お客様の情報）と I〜N列（予約番号・ステータスなど）が行ごとにずれたのを直す
+//   原因：一部の列だけにフィルタがかかった状態で並べ替えをして、A〜H列だけが並び替わった（12/8）
+//   mapFileId：予約番号 → 「タイムスタンプ（秒）|お名前（空白なし）」の対応表（ずれる前の時点から作った JSON。ドライブの非公開ファイル）
+//   I〜N列はそのままにして、A〜H列を予約番号に合う行へ並べ直す。対応表にない A〜H列（後から手で足した行）は表の最後に移す
+//   実行前に「予約一覧」をまるごと別シートに控えておく
+function realignReservationColumns(mapFileId) {
+  var mp = JSON.parse(DriveApp.getFileById(mapFileId).getBlob().getDataAsString("UTF-8"));
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName("予約一覧");
+  var lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    var stamp = Utilities.formatDate(new Date(), "Asia/Tokyo", "MMdd_HHmm");
+    sheet.copyTo(ss).setName("予約一覧_ずれ修正前_" + stamp);
+    var last = sheet.getLastRow(), width = sheet.getLastColumn();
+    var all = sheet.getRange(2, 1, last - 1, width).getValues();
+    var hdr = sheet.getRange(1, 1, 1, width).getValues()[0].map(String);
+    var cNo = hdr.indexOf("予約番号");
+    if (cNo !== 9) throw new Error("予約番号の列が想定（J列）と違うため中止");
+    var key = function(row){
+      var t = row[0], ts = t instanceof Date ? "s" + Math.floor(t.getTime() / 1000) : "x" + String(t === null || t === undefined ? "" : t);
+      return ts + "|" + String(row[2] || "").replace(/[\s\u3000]/g, "");
+    };
+    var lefts = all.map(function(r){ return r.slice(0, 8); });
+    var idx = {};
+    lefts.forEach(function(l, i){ if (l.join("") !== "") { var k = key(l); if (idx[k] !== undefined) throw new Error("同じキーの行が2つあるため中止：行" + (i + 2)); idx[k] = i; } });
+    var newLeft = all.map(function(){ return ["", "", "", "", "", "", "", ""]; }), used = {}, missing = [];
+    all.forEach(function(r, i){
+      var no = String(r[cNo] || "");
+      if (!no) return;
+      var k = mp[no];
+      if (k === undefined || idx[k] === undefined) { missing.push(no); newLeft[i] = lefts[i]; used[i] = true; return; }
+      newLeft[i] = lefts[idx[k]]; used[idx[k]] = true;
+    });
+    if (missing.length) Logger.log("⚠️ 対応表で見つからず元の位置のまま：" + missing.join(","));
+    // 予約番号のない行に残っている A〜H列（手で足した行など）は、最後の予約の下に順に置く
+    var extra = lefts.filter(function(l, i){ return !used[i] && l.join("") !== ""; });
+    var lastNo = -1; all.forEach(function(r, i){ if (String(r[cNo] || "")) lastNo = i; });
+    var rows = newLeft.slice(0, lastNo + 1).concat(extra);
+    while (rows.length < newLeft.length) rows.push(["", "", "", "", "", "", "", ""]);
+    sheet.getRange(2, 1, rows.length, 8).setValues(rows);
+    SpreadsheetApp.flush();
+    Logger.log("✅ 予約一覧のずれを直しました（予約 " + (lastNo + 1) + " 行・予約番号のない行 " + extra.length + " 件は最後に移動）");
+  } finally {
+    lock.releaseLock();
+  }
+  updateAttendanceSheets(); updateRemainingSeats(); updateFormAvailability();
 }
 
 // キャンセル待ちのお客様へ、前日時点の状況（まだお席をご用意できていないこと）をお知らせする下書き（送信しない）
