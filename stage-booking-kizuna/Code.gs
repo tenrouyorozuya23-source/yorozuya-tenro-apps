@@ -1971,7 +1971,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-08-stock-adjust";
+var CODE_REVISION = "2026-12-09-stock-adjust-fix";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2248,6 +2248,24 @@ var MIGRATIONS = [
   // 12/8 在庫管理で「販売数」「現在庫」が手入力の数字に置き換わっていた行（ブロマイドA/Bの押し間違いを実数で直したもの）を、
   //   今の在庫数を変えずに計算式へ戻す：実物との差を在庫ログに「12/8 棚卸し調整」として記録してから数式を入れ直す
   { id: "2026-12-08-stock-adjust",                 run: function(){ restoreStockFormulasWithAdjust("12/8 棚卸し調整"); } },
+  // 12/8 棚卸し調整は 12/9 になってから実行されたため、12/8 の販売分まで調整に含めてしまった（12/8 の販売は手入力の後）。
+  //   12/8 に売れた分を差し引いた正しい調整数に直し、日付も 12/8 にする
+  { id: "2026-12-09-stock-adjust-fix",             run: function(){
+      var want = { "K2-02": 1, "K2-09": 1, "K3-02": -1, "K3-09": -1 };
+      var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫ログ");
+      var n = sh.getLastRow() - 4; if (n < 1) return;
+      var d = sh.getRange(5, 1, n, 5).getValues();
+      var day = new Date("2026/12/08 00:00:00 +0900");
+      for (var i = 0; i < n; i++) {
+        if (String(d[i][4]) !== "12/8 棚卸し調整") continue;
+        sh.getRange(i + 5, 1).setValue(day);
+        var id = String(d[i][1]);
+        if (want.hasOwnProperty(id)) sh.getRange(i + 5, 4).setValue(want[id]);
+      }
+      var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫管理");
+      var ids = sm.getRange(1, 1, sm.getLastRow(), 1).getValues();
+      ids.forEach(function(r, k){ if (want.hasOwnProperty(String(r[0]))) sm.getRange(k + 1, 10).setValue("12/8 棚卸し調整（在庫ログに " + (want[r[0]] > 0 ? "+" : "") + want[r[0]] + "）"); });
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
