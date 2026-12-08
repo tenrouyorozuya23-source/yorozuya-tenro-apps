@@ -842,6 +842,68 @@ function setupStockManageSheet(ss) {
   Logger.log("✅ 在庫管理シートを作りました（" + n + " 商品）");
 }
 
+// 在庫管理シートで 販売数(F)・現在庫(G) が数式でなく数字になっている行を探し、
+//   その「現在庫」の数字 − (入庫累計 − 売上ログの販売数) を在庫ログへ調整として記録し、F・G・H を元の数式に戻す。
+//   ・売上ログは「今日より前」の分で比べる（手入力は今日の物販前に行われたため。今日の販売は数式に戻した後で自動で引かれる）
+//   ・結果は 在庫管理 の備考（J列）にも残す
+function restoreStockFormulasWithAdjust(memo) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sm = ss.getSheetByName("在庫管理"), logSh = ss.getSheetByName("在庫ログ"), saleSh = ss.getSheetByName("売上ログ");
+  if (!sm || !logSh || !saleSh) return;
+  var last = sm.getLastRow();
+  var vals = sm.getRange(1, 1, last, 10).getValues(), fmls = sm.getRange(1, 1, last, 10).getFormulas();
+  var today0 = new Date(Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd") + " 00:00:00 +0900").getTime();
+  // 入庫累計（在庫ログ）・今日より前の販売数（売上ログ）
+  var inBy = {}, soldBy = {};
+  if (logSh.getLastRow() >= 5) logSh.getRange(5, 1, logSh.getLastRow() - 4, 4).getValues().forEach(function(r){
+    if (r[1]) inBy[String(r[1])] = (inBy[String(r[1])] || 0) + (Number(r[3]) || 0);
+  });
+  if (saleSh.getLastRow() >= 2) saleSh.getRange(2, 1, saleSh.getLastRow() - 1, 5).getValues().forEach(function(r){
+    if (!r[1]) return;
+    if (r[0] instanceof Date && r[0].getTime() >= today0) return;
+    soldBy[String(r[1])] = (soldBy[String(r[1])] || 0) + (Number(r[4]) || 0);
+  });
+  var adj = [], fixRows = [];
+  for (var i = 1; i < last; i++) {
+    var id = String(vals[i][0] || "");
+    if (!/^[A-Z]\d*-\d+$/.test(id)) continue;
+    if (fmls[i][5] && fmls[i][6]) continue;            // どちらも数式なら対象外
+    if (String(vals[i][7]).indexOf("在庫管理なし") !== -1 || !fmls[i][4]) continue;   // チェキ券など在庫管理なし・入庫累計が数式でない行は触らない
+    var r = i + 1;
+    var shown = fmls[i][6] ? null : Number(vals[i][6]);
+    if (shown !== null && !isNaN(shown)) {
+      var diff = shown - ((inBy[id] || 0) - (soldBy[id] || 0));
+      if (diff) adj.push({ id: id, name: String(vals[i][1]) + "_" + String(vals[i][2]), qty: diff });
+    }
+    fixRows.push({ r: r, id: id, diff: shown === null ? 0 : (shown - ((inBy[id] || 0) - (soldBy[id] || 0))) });
+  }
+  // 在庫ログに追記（B列が空の最初の行から。C列の数式はそのまま使い、無ければ商品名を書く）
+  if (adj.length) {
+    var lr = Math.max(logSh.getLastRow(), 4), bcol = logSh.getRange(5, 2, Math.max(lr - 4, 1), 1).getValues();
+    var start = 5;
+    for (var k = bcol.length - 1; k >= 0; k--) { if (String(bcol[k][0]) !== "") { start = 5 + k + 1; break; } }
+    var day = new Date(Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd") + " 00:00:00 +0900");
+    adj.forEach(function(a, j){
+      var row = start + j;
+      logSh.getRange(row, 1, 1, 2).setValues([[day, a.id]]);
+      if (!logSh.getRange(row, 3).getFormula()) logSh.getRange(row, 3).setValue(a.name);
+      logSh.getRange(row, 4, 1, 3).setValues([[a.qty, memo, "Claude（運営の指示）"]]);
+    });
+  }
+  // 数式に戻す
+  fixRows.forEach(function(f){
+    var r = f.r;
+    sm.getRange(r, 6, 1, 3).setFormulas([[
+      '=SUMIF(売上ログ!B:B,A' + r + ',売上ログ!E:E)',
+      '=E' + r + '-F' + r,
+      '=IF(G' + r + '<=0,"⚠️ 在庫なし",IF(G' + r + '<=3,"△ 残りわずか","◎ 在庫あり"))'
+    ]]);
+    if (f.diff) sm.getRange(r, 10).setValue(memo + "（在庫ログに " + (f.diff > 0 ? "+" : "") + f.diff + "）");
+  });
+  SpreadsheetApp.flush();
+  Logger.log("在庫管理を数式に戻しました：" + fixRows.length + " 行、在庫ログ調整 " + adj.length + " 件 " + JSON.stringify(adj));
+}
+
 // --- 在庫ログ ---
 function setupStockLogSheet(ss) {
   var sheet = getOrCreateSheet(ss, "在庫ログ");
@@ -1909,7 +1971,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-08-realign-stop";
+var CODE_REVISION = "2026-12-08-stock-adjust";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2183,6 +2245,9 @@ var MIGRATIONS = [
                       .sort(function(a, b){ return a.getName() < b.getName() ? -1 : 1; });
       backups.slice(1).forEach(function(sh){ ss.deleteSheet(sh); });
     } },
+  // 12/8 在庫管理で「販売数」「現在庫」が手入力の数字に置き換わっていた行（ブロマイドA/Bの押し間違いを実数で直したもの）を、
+  //   今の在庫数を変えずに計算式へ戻す：実物との差を在庫ログに「12/8 棚卸し調整」として記録してから数式を入れ直す
+  { id: "2026-12-08-stock-adjust",                 run: function(){ restoreStockFormulasWithAdjust("12/8 棚卸し調整"); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
