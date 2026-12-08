@@ -1909,7 +1909,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-08-realign";
+var CODE_REVISION = "2026-12-08-realign-stop";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2176,7 +2176,13 @@ var MIGRATIONS = [
   { id: "2026-12-07-attendance-summary",           run: function(){ updateAttendanceSheets(); } },
   // 12/8 14:00 の前日確認メールを送信（運営の指示）。info.tenrou.event@gmail.com が送信元に未登録なら、予約システムのアカウントから送る（返信先は info）
   { id: "2026-12-07-send-daybefore-1208",          run: function(){ draftDayOfMails("12/8(火) 14:00", { dayBefore: true, send: true, allowFallback: true }); } },
-  { id: "2026-12-08-realign-columns",              run: function(){ realignReservationColumns("1G3Ekp2s4JhvULRGzQ8pl3afxKEShi5aA"); } },
+  // 12/8 列ずれの並べ直しは、実行前に予約一覧のずれが解消していたため取りやめ。実行を試みたときに作られた控えのシートを1つ（最初の分）だけ残して消す
+  { id: "2026-12-08-realign-cleanup",              run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      var backups = ss.getSheets().filter(function(sh){ return sh.getName().indexOf("予約一覧_ずれ修正前_") === 0; })
+                      .sort(function(a, b){ return a.getName() < b.getName() ? -1 : 1; });
+      backups.slice(1).forEach(function(sh){ ss.deleteSheet(sh); });
+    } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
