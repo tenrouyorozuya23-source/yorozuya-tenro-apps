@@ -1971,7 +1971,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-09-stock-adjust-fix";
+var CODE_REVISION = "2026-12-09-miyoshi-solo";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2265,6 +2265,19 @@ var MIGRATIONS = [
       var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫管理");
       var ids = sm.getRange(1, 1, sm.getLastRow(), 1).getValues();
       ids.forEach(function(r, k){ if (want.hasOwnProperty(String(r[0]))) sm.getRange(k + 1, 10).setValue("12/8 棚卸し調整（在庫ログに " + (want[r[0]] > 0 ? "+" : "") + want[r[0]] + "）"); });
+    } },
+  // 12/9 実数確認：三吉さんのランダムソロチェキは実物0枚（記録は入庫40・販売42で −2）。入庫の記録漏れ2枚を在庫ログに足して0に合わせる
+  { id: "2026-12-09-miyoshi-solo",                 run: function(){
+      var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫ログ");
+      var b = sh.getRange(5, 2, Math.max(sh.getLastRow() - 4, 1), 1).getValues(), start = 5;
+      for (var k = b.length - 1; k >= 0; k--) { if (String(b[k][0]) !== "") { start = 5 + k + 1; break; } }
+      sh.getRange(start, 1, 1, 2).setValues([[new Date("2026/12/09 00:00:00 +0900"), "K4-03"]]);
+      if (!sh.getRange(start, 3).getFormula()) sh.getRange(start, 3).setValue("三吉織乃_ランダムソロチェキ");
+      sh.getRange(start, 4, 1, 3).setValues([[2, "12/9 棚卸し調整（実物0枚に合わせる・入庫の記録漏れ）", "Claude（運営の指示）"]]);
+      var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫管理");
+      sm.getRange(1, 1, sm.getLastRow(), 1).getValues().forEach(function(r, i){
+        if (String(r[0]) === "K4-03") sm.getRange(i + 1, 10).setValue("12/9 棚卸し調整（在庫ログに +2）");
+      });
     } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
