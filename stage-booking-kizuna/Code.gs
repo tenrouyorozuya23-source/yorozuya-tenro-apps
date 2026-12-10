@@ -116,7 +116,8 @@ var CONFIG = {
     senderName:  "BSD presents「家族の絆」",
     reservation: false, // 予約受付時にお客様へ受付確認メールを自動送信（12/10 全公演終了のため OFF）
     cancel:      false, // キャンセル確定時にお客様へキャンセル受付メールを自動送信（12/10 来場されなかった方をキャンセル扱いにするため OFF）
-    cast:        true   // LINE未登録のキャストへ予約・キャンセル通知をメールで送信
+    cast:        false, // LINE未登録のキャストへ予約・キャンセル通知をメールで送信（12/10 OFF）
+    castNotify:  false  // キャストへの予約・キャンセル通知（LINE・メールとも）。12/10 来場されなかった方をキャンセル扱いにするため OFF
   },
 
   // ウェブアプリの公開URL（デプロイを管理 に表示される /exec のURL）
@@ -2008,7 +2009,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-goods-sales-fix";
+var CODE_REVISION = "2026-12-10-cast-notify-off";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -3340,6 +3341,7 @@ function addToDailyStack(response) {
 // LINE通知（毎日定時）
 // ============================================================
 function sendDailyLineNotification() {
+  if (CONFIG.mail.castNotify === false) return;   // キャストへの通知 OFF
   var today = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd");
   var key = "daily_" + today;
   var props = PropertiesService.getScriptProperties();
@@ -5303,6 +5305,7 @@ function recreateForm() {
 // キャストへのキャンセル通知
 // ============================================================
 function notifyCancelTocast(castLabel, guestName, resNo, showDt) {
+  if (CONFIG.mail.castNotify === false) return;   // キャストへの通知 OFF
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var castSheet = ss.getSheetByName("キャスト設定");
   var castData  = castSheet.getDataRange().getValues();
