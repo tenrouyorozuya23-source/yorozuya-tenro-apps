@@ -1024,6 +1024,11 @@ function setupLineUsersSheet(ss) {
 }
 
 // --- 売上管理シート ---
+// 売上管理：公演・席種・決済方法ごとのチケット枚数（予約一覧の「枚数」合計。公演日時の空白揺れ・満席のため受付不可も考慮）
+function salesSeatFormula(showRef, seatName, pay) {
+  return '=SUMPRODUCT(' + liveResCond(showRef) + '*(予約一覧!$G$2:$G="' + seatName + '")*(予約一覧!$M$2:$M="' + pay + '"),予約一覧!$H$2:$H)';
+}
+
 function setupSalesManagementSheet(ss) {
   var sheet = getOrCreateSheet(ss, "売上管理");
   var cr = CONFIG.creditRate;
@@ -1088,9 +1093,8 @@ function setupSalesManagementSheet(ss) {
     var cashTerms = [], cardTerms = [];
     for (var t=0; t<tickets.length; t++) {
       var cCash = 5 + t*2, cCard = cCash + 1;
-      var base = '=SUMIFS(予約一覧!H:H,予約一覧!F:F,"'+dt+'",予約一覧!G:G,"'+tickets[t].name+'",'+live;
-      sheet.getRange(r,cCash).setFormula(base + ',予約一覧!M:M,"現金")');
-      sheet.getRange(r,cCard).setFormula(base + ',予約一覧!M:M,"クレカ")');
+      sheet.getRange(r,cCash).setFormula(salesSeatFormula("$A" + r, tickets[t].name, "現金"));
+      sheet.getRange(r,cCard).setFormula(salesSeatFormula("$A" + r, tickets[t].name, "クレカ"));
       cashTerms.push(L(cCash)+r+"*"+tickets[t].priceCell);
       cardTerms.push(L(cCard)+r+"*"+tickets[t].priceCell);
     }
@@ -1971,7 +1975,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-09-miyoshi-solo";
+var CODE_REVISION = "2026-12-10-live-seat-count";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2277,6 +2281,21 @@ var MIGRATIONS = [
       var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("在庫管理");
       sm.getRange(1, 1, sm.getLastRow(), 1).getValues().forEach(function(r, i){
         if (String(r[0]) === "K4-03") sm.getRange(i + 1, 10).setValue("12/9 棚卸し調整（在庫ログに +2）");
+      });
+    } },
+  // 12/10 公演マスタの予約数・残席・ステータスと、売上管理の席種別枚数を計算式にする（予約一覧で枚数を直すとすぐ反映）
+  { id: "2026-12-10-live-seat-count",              run: function(){
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      var m = ss.getSheetByName("公演マスタ"), md = m.getDataRange().getValues(), start = -1;
+      for (var i = 0; i < md.length; i++) if (String(md[i][0]).indexOf("公演ID") !== -1) { start = i + 1; break; }
+      if (start > 0) for (var i = start; i < md.length; i++) if (md[i][1]) setShowMasterFormulas(m, i + 1);
+      // 売上管理：見出し「SS席（現金）」などの列だけ式を入れ直す（ほかのセルは触らない）
+      var sm = ss.getSheetByName("売上管理"); if (!sm) return;
+      var hdr = sm.getRange(4, 1, 1, sm.getLastColumn()).getValues()[0].map(String);
+      var a = sm.getRange(5, 1, CONFIG.shows.length, 1).getValues();
+      hdr.forEach(function(h, c){
+        var mm = h.match(/^(.+席)（(現金|クレカ)）$/); if (!mm) return;
+        for (var k = 0; k < a.length; k++) if (a[k][0] && String(a[k][0]) !== "合計") sm.getRange(5 + k, c + 1).setFormula(salesSeatFormula("$A" + (5 + k), mm[1], mm[2]));
       });
     } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
@@ -4650,6 +4669,22 @@ function fixBuhanMasterFormulas() {
 
 
 // ============================================================
+// 予約一覧の「生きている予約」（キャンセル・キャンセル待ち・満席のため受付不可を除く）の条件式。
+//   公演日時は空白（半角・全角）の揺れを吸収する。showRef はセル参照（例 B16）か "文字列" のどちらか
+function liveResCond(showRef) {
+  return '(SUBSTITUTE(SUBSTITUTE(予約一覧!$F$2:$F," ",""),"　","")=SUBSTITUTE(SUBSTITUTE(' + showRef + '," ",""),"　",""))' +
+    '*(予約一覧!$K$2:$K<>"キャンセル")*(予約一覧!$K$2:$K<>"' + STATUS_WAIT + '")*(予約一覧!$K$2:$K<>"' + STATUS_FULL + '")';
+}
+
+// 公演マスタの1行に 予約数・残席・ステータスの計算式を入れる
+function setShowMasterFormulas(masterSheet, r) {
+  masterSheet.getRange(r, 4, 1, 3).setFormulas([[
+    '=SUMPRODUCT(' + liveResCond("$B" + r) + ',予約一覧!$H$2:$H)',
+    '=C' + r + '-D' + r,
+    '=IF(E' + r + '<=0,"満席",IF(E' + r + '<=10,"△ わずか",IF(E' + r + '<=30,"○ 少なめ","◎ 余裕あり")))'
+  ]]);
+}
+
 // 残席更新（公演マスタのステータスをフォームに反映）
 // ============================================================
 function updateRemainingSeats() {
@@ -4700,17 +4735,9 @@ function updateRemainingSeats() {
     var cap = Number(data[i][2]) || 0;
     var remaining = cap - count;
 
-    // 公演マスタのD列（予約数）・E列（残席）を更新
-    masterSheet.getRange(i + 1, 4).setValue(count);
-    masterSheet.getRange(i + 1, 5).setValue(remaining);
-
-    // ステータス更新
-    var status = "";
-    if (remaining <= 0)  status = "満席";
-    else if (remaining <= 10) status = "△ わずか";
-    else if (remaining <= 30) status = "○ 少なめ";
-    else                      status = "◎ 余裕あり";
-    masterSheet.getRange(i + 1, 6).setValue(status);
+    // 公演マスタのD列（予約数）・E列（残席）・F列（ステータス）は計算式にする
+    //   予約一覧で枚数・ステータス・公演日時を手で直しても、その場で数字が変わる
+    setShowMasterFormulas(masterSheet, i + 1);
 
     updated++;
   }
