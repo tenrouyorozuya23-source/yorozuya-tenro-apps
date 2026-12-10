@@ -114,8 +114,8 @@ var CONFIG = {
   mail: {
     from:        "info.tenrou.event@gmail.com",
     senderName:  "BSD presents「家族の絆」",
-    reservation: true,  // 予約受付時にお客様へ受付確認メールを自動送信
-    cancel:      true,  // キャンセル確定時にお客様へキャンセル受付メールを自動送信
+    reservation: false, // 予約受付時にお客様へ受付確認メールを自動送信（12/10 全公演終了のため OFF）
+    cancel:      false, // キャンセル確定時にお客様へキャンセル受付メールを自動送信（12/10 来場されなかった方をキャンセル扱いにするため OFF）
     cast:        true   // LINE未登録のキャストへ予約・キャンセル通知をメールで送信
   },
 
@@ -1748,6 +1748,7 @@ function remainingSeatsFor(sheet, showDt, excludeRow, seatType) {
 // キャンセル待ちを申込順に繰り上げる（空きに収まる予約だけ本予約にしてメールを送る）
 //   showDt を省略すると全公演
 function promoteWaitlist(showDt) {
+  if (!CONFIG.mail.cancel && Object.keys(CONFIG.shows).length && CONFIG.shows.every(function(sh){ return showEnded(sh.dt); })) return "全公演終了のため繰り上げは行いません";   // 全公演終了後は繰り上げ（確定メール）をしない
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   var promoted = [];
@@ -2007,7 +2008,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-close-form";
+var CODE_REVISION = "2026-12-10-guest-mail-off";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
