@@ -1031,6 +1031,29 @@ function salesSeatFormula(showRef, seatName, pay) {
   return '=SUMPRODUCT(' + liveResCond(showRef) + '*(予約一覧!$G$2:$G="' + seatName + '")*' + payCond + ',予約一覧!$H$2:$H)';
 }
 
+// 売上ログ：A=時刻 B=商品ID C=商品名 D=単価 E=数量 F=小計 G=決済方法 H=会計ID
+var GOODS_TOTAL_FORMULA = { "現金": '=SUMIF(売上ログ!G:G,"現金",売上ログ!F:F)', "クレカ": '=SUMIF(売上ログ!G:G,"クレカ",売上ログ!F:F)' };
+
+// 売上管理：公演ごとの物販売上（売上ログの時刻で公演に振り分ける。物販の在庫・売上ページと同じ区切り）
+//   その日の最初の公演は 0:00 から、同じ日に次の公演があれば「次の公演の開始2時間前」まで、なければ翌日 0:00 まで
+function salesGoodsFormula(i, pay) {
+  var shows = CONFIG.shows, dt = shows[i].dt, st = showStartMs(dt);
+  var day = function(ms){ return Utilities.formatDate(new Date(ms), "Asia/Tokyo", "yyyy/MM/dd"); };
+  var lit = function(ms){
+    var d = new Date(ms), f = function(p){ return Number(Utilities.formatDate(d, "Asia/Tokyo", p)); };
+    return "(DATE(" + f("yyyy") + "," + f("M") + "," + f("d") + ")+TIME(" + f("H") + "," + f("m") + ",0))";
+  };
+  var dayStart = new Date(day(st) + " 00:00:00 +0900").getTime();
+  var from = dayStart, to = dayStart + 24 * 3600 * 1000;
+  for (var k = 0; k < shows.length; k++) {
+    var t = showStartMs(shows[k].dt);
+    if (k === i || day(t) !== day(st)) continue;
+    if (t < st) from = Math.max(from, t - 2 * 3600 * 1000);
+    else to = Math.min(to, t - 2 * 3600 * 1000);
+  }
+  return '=SUMIFS(売上ログ!F:F,売上ログ!A:A,">="&' + lit(from) + ',売上ログ!A:A,"<"&' + lit(to) + ',売上ログ!G:G,"' + pay + '")';
+}
+
 function setupSalesManagementSheet(ss) {
   var sheet = getOrCreateSheet(ss, "売上管理");
   var cr = CONFIG.creditRate;
@@ -1112,12 +1135,8 @@ function setupSalesManagementSheet(ss) {
     sheet.getRange(r,cTixCash+2).setFormula("="+L(cTixCash)+r+"+"+L(cTixCash+1)+r).setNumberFormat(money);
 
     // 物販
-    sheet.getRange(r,cTixCash+3).setFormula(
-      '=SUMIFS(売上ログ!G:G,売上ログ!B:B,"'+dt+'",売上ログ!H:H,"現金")'
-    ).setNumberFormat(money);
-    sheet.getRange(r,cTixCash+4).setFormula(
-      '=SUMIFS(売上ログ!G:G,売上ログ!B:B,"'+dt+'",売上ログ!H:H,"クレカ")'
-    ).setNumberFormat(money);
+    sheet.getRange(r,cTixCash+3).setFormula(salesGoodsFormula(i, "現金")).setNumberFormat(money);
+    sheet.getRange(r,cTixCash+4).setFormula(salesGoodsFormula(i, "クレカ")).setNumberFormat(money);
     sheet.getRange(r,cTixCash+5).setFormula("="+L(cTixCash+3)+r+"+"+L(cTixCash+4)+r).setNumberFormat(money);
     sheet.getRange(r,cTixCash+6).setFormula("="+L(cTixCash+2)+r+"+"+L(cTixCash+5)+r).setNumberFormat(money);
   }
@@ -1179,8 +1198,8 @@ function setupSalesManagementSheet(ss) {
 
   var gRow = sh+3; // 物販
   sheet.getRange(gRow,1).setValue("物販売上");
-  sheet.getRange(gRow,2).setFormula('=SUMIF(売上ログ!H:H,"現金",売上ログ!G:G)').setNumberFormat("¥#,##0");
-  sheet.getRange(gRow,3).setFormula('=SUMIF(売上ログ!H:H,"クレカ",売上ログ!G:G)').setNumberFormat("¥#,##0");
+  sheet.getRange(gRow,2).setFormula(GOODS_TOTAL_FORMULA.現金).setNumberFormat("¥#,##0");
+  sheet.getRange(gRow,3).setFormula(GOODS_TOTAL_FORMULA.クレカ).setNumberFormat("¥#,##0");
   sheet.getRange(gRow,4).setFormula("=B"+gRow+"+C"+gRow).setNumberFormat("¥#,##0");
 
   var subR = sh+4; // 小計
@@ -1977,7 +1996,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-live-seat-count";
+var CODE_REVISION = "2026-12-10-goods-sales";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2299,6 +2318,25 @@ var MIGRATIONS = [
         var mm = h.match(/^(.+席)（(現金|クレカ)）$/); if (!mm) return;
         for (var k = 0; k < a.length; k++) if (a[k][0] && String(a[k][0]) !== "合計") sm.getRange(5 + k, c + 1).setFormula(salesSeatFormula("$A" + (5 + k), mm[1], mm[2]));
       });
+    } },
+  // 12/10 売上管理の物販が参照する列がずれていて ¥0 だったのを直す（公演ごと＝時刻で振り分け、決済別サマリー＝全体）
+  { id: "2026-12-10-goods-sales",                  run: function(){
+      var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("売上管理"); if (!sm) return;
+      var hdr = sm.getRange(4, 1, 1, sm.getLastColumn()).getValues()[0].map(String);
+      var cc = hdr.indexOf("物販（現金）") + 1, ck = hdr.indexOf("物販（クレカ）") + 1;
+      var a = sm.getRange(5, 1, CONFIG.shows.length, 1).getValues();
+      for (var k = 0; k < a.length; k++) {
+        var i = -1;
+        for (var j = 0; j < CONFIG.shows.length; j++) if (sameShow(CONFIG.shows[j].dt, a[k][0])) i = j;
+        if (i < 0) continue;
+        if (cc > 0) sm.getRange(5 + k, cc).setFormula(salesGoodsFormula(i, "現金"));
+        if (ck > 0) sm.getRange(5 + k, ck).setFormula(salesGoodsFormula(i, "クレカ"));
+      }
+      var col = sm.getRange(1, 1, sm.getLastRow(), 1).getValues();
+      for (var r = 0; r < col.length; r++) if (String(col[r][0]) === "物販売上") {
+        sm.getRange(r + 1, 2).setFormula(GOODS_TOTAL_FORMULA.現金);
+        sm.getRange(r + 1, 3).setFormula(GOODS_TOTAL_FORMULA.クレカ);
+      }
     } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
