@@ -1048,7 +1048,7 @@ function salesGoodsFormula(i, pay) {
   for (var k = 0; k < shows.length; k++) {
     var t = showStartMs(shows[k].dt);
     if (k === i || day(t) !== day(st)) continue;
-    if (t < st) from = Math.max(from, t - 2 * 3600 * 1000);
+    if (t < st) from = Math.max(from, st - 2 * 3600 * 1000);   // 前に公演がある回は「自分の開始2時間前」から
     else to = Math.min(to, t - 2 * 3600 * 1000);
   }
   return '=SUMIFS(売上ログ!F:F,売上ログ!A:A,">="&' + lit(from) + ',売上ログ!A:A,"<"&' + lit(to) + ',売上ログ!G:G,"' + pay + '")';
@@ -2008,7 +2008,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-guest-mail-off";
+var CODE_REVISION = "2026-12-10-goods-sales-fix";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2332,7 +2332,7 @@ var MIGRATIONS = [
       });
     } },
   // 12/10 売上管理の物販が参照する列がずれていて ¥0 だったのを直す（公演ごと＝時刻で振り分け、決済別サマリー＝全体）
-  { id: "2026-12-10-goods-sales",                  run: function(){
+  { id: "2026-12-10-goods-sales-fix",                  run: function(){
       var sm = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("売上管理"); if (!sm) return;
       var hdr = sm.getRange(4, 1, 1, sm.getLastColumn()).getValues()[0].map(String);
       var cc = hdr.indexOf("物販（現金）") + 1, ck = hdr.indexOf("物販（クレカ）") + 1;
