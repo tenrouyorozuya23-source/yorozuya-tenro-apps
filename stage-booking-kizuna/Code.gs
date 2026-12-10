@@ -1025,8 +1025,10 @@ function setupLineUsersSheet(ss) {
 
 // --- 売上管理シート ---
 // 売上管理：公演・席種・決済方法ごとのチケット枚数（予約一覧の「枚数」合計。公演日時の空白揺れ・満席のため受付不可も考慮）
+//   決済方法が空欄の予約（当日未記入・取り置き等）は「現金」に数える。席種別の合計が公演マスタの予約数と必ず一致するように
 function salesSeatFormula(showRef, seatName, pay) {
-  return '=SUMPRODUCT(' + liveResCond(showRef) + '*(予約一覧!$G$2:$G="' + seatName + '")*(予約一覧!$M$2:$M="' + pay + '"),予約一覧!$H$2:$H)';
+  var payCond = pay === "クレカ" ? '(予約一覧!$M$2:$M="クレカ")' : '(予約一覧!$M$2:$M<>"クレカ")';
+  return '=SUMPRODUCT(' + liveResCond(showRef) + '*(予約一覧!$G$2:$G="' + seatName + '")*' + payCond + ',予約一覧!$H$2:$H)';
 }
 
 function setupSalesManagementSheet(ss) {
