@@ -1296,6 +1296,17 @@ function closedFormMessage() {
     "開始時刻になると、このページからご予約いただけるようになります。";
 }
 
+// 全公演終了後：予約フォームの受付を止め、閉じたときの表示を「本公演は終了しました。」にする
+function closeReservationsEnded() {
+  var form = FormApp.openById(PropertiesService.getScriptProperties().getProperty("FORM_ID"));
+  ScriptApp.getProjectTriggers().forEach(function(t){
+    if (t.getHandlerFunction() === "openReservations") ScriptApp.deleteTrigger(t);
+  });
+  form.setCustomClosedFormMessage("本公演は終了しました。\n" + CONFIG.title + " にご来場・ご声援いただき、誠にありがとうございました。");
+  form.setAcceptingResponses(false);
+  return "予約フォームを閉じました（本公演は終了しました）";
+}
+
 function setup_openSchedule() {
   var form = FormApp.openById(PropertiesService.getScriptProperties().getProperty("FORM_ID"));
   ScriptApp.getProjectTriggers().forEach(function(t){
@@ -1996,7 +2007,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-goods-sales";
+var CODE_REVISION = "2026-12-10-close-form";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2338,6 +2349,8 @@ var MIGRATIONS = [
         sm.getRange(r + 1, 3).setFormula(GOODS_TOTAL_FORMULA.クレカ);
       }
     } },
+  // 12/10 全公演終了：予約フォームを閉じ（送信不可）、「本公演は終了しました。」を表示する
+  { id: "2026-12-10-close-form",                   run: function(){ closeReservationsEnded(); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
