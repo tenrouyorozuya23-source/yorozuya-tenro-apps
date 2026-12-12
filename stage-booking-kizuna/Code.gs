@@ -2009,7 +2009,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-12-preorder";
+var CODE_REVISION = "2026-12-12-preorder-final";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2355,6 +2355,8 @@ var MIGRATIONS = [
   { id: "2026-12-10-close-form",                   run: function(){ closeReservationsEnded(); } },
   // 12/12 STORES の先行販売（事前物販）の販売数を取り込み、1時間ごとに新しい注文CSVを確認する
   { id: "2026-12-12-preorder",                     run: function(){ setupPreorderTrigger(); importStoresPreorder(true); } },
+  // 先行販売は締め切り済み：最終の注文管理シート（10/27）＋崎本アクスタ+1 で取り込み直し、1時間ごとの確認は止める
+  { id: "2026-12-12-preorder-final",               run: function(){ ScriptApp.getProjectTriggers().forEach(function(t){ if (t.getHandlerFunction() === "importStoresPreorder") ScriptApp.deleteTrigger(t); }); importStoresPreorder(true); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -4489,32 +4491,75 @@ function findLatestStoresCsv() {
   return best;
 }
 
+// 先行販売は締め切り済み。最終の注文は社内用の注文管理シート（order_202610271033.csv から作ったもの）にある。
+// そのシートの「商品」「出演者」だけを読み（1行＝1点）、個人情報は読まない・書かない。
+// シートには金額の列が商品ごとにないので、商品の単価（税込・送料別）で金額を出す。
+var PREORDER_PRICES = { "スペシャル応援セット": 5000, "アクリルスタンド": 2000, "お祝い札": 2000, "応援ブロマイド": 3000 };
+// 注文データに入っていない販売分（ユーザーからの連絡で足す）
+var PREORDER_ADJUST = [
+  { cast: "崎本詩織", product: "アクリルスタンド", qty: 1, note: "崎本詩織 アクスタ +1（注文データ外の販売分）" }
+];
+
+function findPreorderOrderSheet() {
+  var it = DriveApp.searchFiles("title contains '注文管理_家族の絆物販' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false");
+  var best = null;
+  while (it.hasNext()) { var f = it.next(); if (!best || f.getLastUpdated() > best.getLastUpdated()) best = f; }
+  return best;
+}
+
 function importStoresPreorder(force) {
-  var f = findLatestStoresCsv();
-  if (!f) return "STORES の注文CSV（order_….csv）がドライブに見つかりません";
   var props = PropertiesService.getScriptProperties();
-  var srcKey = f.getId() + "|" + f.getLastUpdated().getTime();
-  if (force !== true && props.getProperty("PREORDER_SRC") === srcKey) return "新しい注文CSVはありません（" + f.getName() + "）";
-  var blob = f.getBlob(), text = blob.getDataAsString("UTF-8");
-  if (text.indexOf("アイテム名") === -1) text = blob.getDataAsString("Shift_JIS");
-  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-  var rows = Utilities.parseCsv(text);
-  if (!rows.length) return "注文CSVが空です";
-  var h = rows[0], c = function(name){ return h.indexOf(name); };
-  var cItem = c("アイテム名"), cVar = c("バリエーション名"), cQty = c("個数"), cSub = c("小計(税込)"), cPay = c("決済ステータス"), cNo = c("オーダー番号");
-  if (cItem < 0 || cQty < 0) return "注文CSVの見出しが想定と違います（アイテム名・個数が見つかりません）";
   var agg = {}, order = [], orders = {};
-  for (var i = 1; i < rows.length; i++) {
-    var r = rows[i], item = String(r[cItem] || "");
-    if (!item || item.indexOf("家族の絆") === -1) continue;
-    var m = item.match(/【([^】]+)】/), product = m ? m[1] : item;
-    var cast = String(cVar >= 0 ? r[cVar] : "").trim() || "（指定なし）";
+  var add = function(cast, product, q, amount, paid, no) {
     var k = cast + "\t" + product;
     if (!agg[k]) { agg[k] = { cast: cast, product: product, qty: 0, amount: 0, unpaid: 0 }; order.push(k); }
-    var q = Number(r[cQty]) || 0, paid = cPay < 0 || String(r[cPay]) === "決済済み";
-    if (paid) { agg[k].qty += q; agg[k].amount += Number(String(cSub >= 0 ? r[cSub] : 0).replace(/[^\d.-]/g, "")) || 0; if (cNo >= 0) orders[r[cNo]] = true; }
+    if (paid) { agg[k].qty += q; agg[k].amount += amount; if (no) orders[no] = true; }
     else agg[k].unpaid += q;
+  };
+  var srcName, srcKey, os = findPreorderOrderSheet();
+  if (os) {
+    srcName = os.getName();
+    srcKey = os.getId() + "|" + os.getLastUpdated().getTime() + "|" + JSON.stringify(PREORDER_ADJUST);
+    if (force !== true && props.getProperty("PREORDER_SRC") === srcKey) return "注文データに変更はありません（" + srcName + "）";
+    var v = SpreadsheetApp.openById(os.getId()).getSheets()[0].getDataRange().getValues();
+    var hr = -1;
+    for (var i = 0; i < v.length && hr < 0; i++) if (String(v[i][0]).trim() === "注文番号") hr = i;
+    if (hr < 0) return "注文管理シートの見出し（注文番号）が見つかりません";
+    var cNo = 0, cProd = v[hr].indexOf("商品"), cCast = v[hr].indexOf("出演者");
+    if (cProd < 0 || cCast < 0) return "注文管理シートの見出し（商品・出演者）が見つかりません";
+    var cur = "";
+    for (var j = hr + 1; j < v.length; j++) {
+      if (v[j][cNo]) cur = String(v[j][cNo]);
+      var product = String(v[j][cProd] || "").trim();
+      if (!product) continue;
+      add(String(v[j][cCast] || "").trim() || "（指定なし）", product, 1, PREORDER_PRICES[product] || 0, true, cur);
+    }
+  } else {
+    var f = findLatestStoresCsv();
+    if (!f) return "注文管理シートも STORES の注文CSV（order_….csv）もドライブに見つかりません";
+    srcName = f.getName();
+    srcKey = f.getId() + "|" + f.getLastUpdated().getTime() + "|" + JSON.stringify(PREORDER_ADJUST);
+    if (force !== true && props.getProperty("PREORDER_SRC") === srcKey) return "新しい注文CSVはありません（" + srcName + "）";
+    var blob = f.getBlob(), text = blob.getDataAsString("UTF-8");
+    if (text.indexOf("アイテム名") === -1) text = blob.getDataAsString("Shift_JIS");
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    var rows = Utilities.parseCsv(text);
+    if (!rows.length) return "注文CSVが空です";
+    var h = rows[0], c = function(name){ return h.indexOf(name); };
+    var cItem = c("アイテム名"), cVar = c("バリエーション名"), cQty = c("個数"), cSub = c("小計(税込)"), cPay = c("決済ステータス"), cNo2 = c("オーダー番号");
+    if (cItem < 0 || cQty < 0) return "注文CSVの見出しが想定と違います（アイテム名・個数が見つかりません）";
+    for (var i2 = 1; i2 < rows.length; i2++) {
+      var r = rows[i2], item = String(r[cItem] || "");
+      if (!item || item.indexOf("家族の絆") === -1) continue;
+      var m = item.match(/【([^】]+)】/);
+      add(String(cVar >= 0 ? r[cVar] : "").trim() || "（指定なし）", m ? m[1] : item, Number(r[cQty]) || 0,
+          Number(String(cSub >= 0 ? r[cSub] : 0).replace(/[^\d.-]/g, "")) || 0,
+          cPay < 0 || String(r[cPay]) === "決済済み", cNo2 >= 0 ? r[cNo2] : "");
+    }
   }
+  var notes = [];
+  PREORDER_ADJUST.forEach(function(a){ add(a.cast, a.product, a.qty, a.qty * (PREORDER_PRICES[a.product] || 0), true, ""); notes.push(a.note); });
+  var f = { getName: function(){ return srcName + (notes.length ? "＋調整：" + notes.join("、") : ""); } };
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName(PREORDER_SHEET) || ss.insertSheet(PREORDER_SHEET);
   sh.clear();
