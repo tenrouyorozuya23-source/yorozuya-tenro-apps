@@ -2009,7 +2009,7 @@ function setup_availability() {
 //   初回：appsscript.json に oauthScopes（script.projects・script.deployments ほか）を入れ、setup_selfDeploy() を1回実行
 // ============================================================
 // コードの目印（変更のたびに更新すると、?api=version で反映を確認できる）
-var CODE_REVISION = "2026-12-10-cast-notify-off";
+var CODE_REVISION = "2026-12-12-preorder";
 
 var SELF_DEPLOY = {
   repo:   "tenrouyorozuya23-source/yorozuya-tenro-apps",
@@ -2353,6 +2353,8 @@ var MIGRATIONS = [
     } },
   // 12/10 全公演終了：予約フォームを閉じ（送信不可）、「本公演は終了しました。」を表示する
   { id: "2026-12-10-close-form",                   run: function(){ closeReservationsEnded(); } },
+  // 12/12 STORES の先行販売（事前物販）の販売数を取り込み、1時間ごとに新しい注文CSVを確認する
+  { id: "2026-12-12-preorder",                     run: function(){ setupPreorderTrigger(); importStoresPreorder(true); } },
   { id: "2026-11-25-missed-ss-drafts",             run: function(){ missedSsApologyDrafts(); updateRemainingSeats(); reconcileFormResponses(); writeSeatSummary(); } }
 ];
 
@@ -4466,6 +4468,106 @@ function getRegisterData() {
   return { goods: goods, shows: shows };
 }
 
+// ============================================================
+// 事前物販（STORES の先行販売）
+//   STORES の管理画面から書き出した注文CSV（order_YYYYMMDDHHMM.csv）をドライブに置くと、いちばん新しいものを読み、
+//   キャスト×商品ごとの販売数・金額だけをシート「事前物販」に書く（氏名・住所などの個人情報はシートに書かない）。
+//   1時間ごとに新しいCSVがないか確認し、物販の在庫・売上ページに表示する。
+// ============================================================
+var PREORDER_SHEET = "事前物販";
+
+function findLatestStoresCsv() {
+  var it = DriveApp.searchFiles("title contains 'order_' and trashed = false");
+  var best = null, bestKey = "";
+  while (it.hasNext()) {
+    var f = it.next();
+    var m = f.getName().match(/^order_(\d{12})\D*\.csv$/i);
+    if (!m) continue;
+    var key = m[1] + "|" + f.getLastUpdated().getTime();
+    if (key > bestKey) { best = f; bestKey = key; }
+  }
+  return best;
+}
+
+function importStoresPreorder(force) {
+  var f = findLatestStoresCsv();
+  if (!f) return "STORES の注文CSV（order_….csv）がドライブに見つかりません";
+  var props = PropertiesService.getScriptProperties();
+  var srcKey = f.getId() + "|" + f.getLastUpdated().getTime();
+  if (force !== true && props.getProperty("PREORDER_SRC") === srcKey) return "新しい注文CSVはありません（" + f.getName() + "）";
+  var blob = f.getBlob(), text = blob.getDataAsString("UTF-8");
+  if (text.indexOf("アイテム名") === -1) text = blob.getDataAsString("Shift_JIS");
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  var rows = Utilities.parseCsv(text);
+  if (!rows.length) return "注文CSVが空です";
+  var h = rows[0], c = function(name){ return h.indexOf(name); };
+  var cItem = c("アイテム名"), cVar = c("バリエーション名"), cQty = c("個数"), cSub = c("小計(税込)"), cPay = c("決済ステータス"), cNo = c("オーダー番号");
+  if (cItem < 0 || cQty < 0) return "注文CSVの見出しが想定と違います（アイテム名・個数が見つかりません）";
+  var agg = {}, order = [], orders = {};
+  for (var i = 1; i < rows.length; i++) {
+    var r = rows[i], item = String(r[cItem] || "");
+    if (!item || item.indexOf("家族の絆") === -1) continue;
+    var m = item.match(/【([^】]+)】/), product = m ? m[1] : item;
+    var cast = String(cVar >= 0 ? r[cVar] : "").trim() || "（指定なし）";
+    var k = cast + "\t" + product;
+    if (!agg[k]) { agg[k] = { cast: cast, product: product, qty: 0, amount: 0, unpaid: 0 }; order.push(k); }
+    var q = Number(r[cQty]) || 0, paid = cPay < 0 || String(r[cPay]) === "決済済み";
+    if (paid) { agg[k].qty += q; agg[k].amount += Number(String(cSub >= 0 ? r[cSub] : 0).replace(/[^\d.-]/g, "")) || 0; if (cNo >= 0) orders[r[cNo]] = true; }
+    else agg[k].unpaid += q;
+  }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(PREORDER_SHEET) || ss.insertSheet(PREORDER_SHEET);
+  sh.clear();
+  var now = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd HH:mm");
+  sh.getRange("A1").setValue("🛒 事前物販（STORES 先行販売）").setFontSize(14).setFontWeight("bold");
+  sh.getRange("A2").setValue("データ元：" + f.getName() + "／取り込み：" + now + "／決済済みの注文だけを販売数に数えています（未決済は別の列）。個人情報は載せていません").setFontColor("#6B6B67");
+  var hdr = ["キャスト", "商品", "販売数", "金額（税込）", "未決済の数"];
+  sh.getRange(4, 1, 1, hdr.length).setValues([hdr]);
+  styleHeader(sh.getRange(4, 1, 1, hdr.length));
+  sh.setFrozenRows(4);
+  order.sort();
+  var out = order.map(function(k){ var a = agg[k]; return [a.cast, a.product, a.qty, a.amount, a.unpaid]; });
+  if (out.length) {
+    sh.getRange(5, 1, out.length, hdr.length).setValues(out);
+    var t = 5 + out.length;
+    sh.getRange(t, 1, 1, 2).setValues([["合計", Object.keys(orders).length + " 件の注文"]]);
+    sh.getRange(t, 3, 1, 3).setFormulas([["=SUM(C5:C" + (t - 1) + ")", "=SUM(D5:D" + (t - 1) + ")", "=SUM(E5:E" + (t - 1) + ")"]]);
+    sh.getRange(t, 1, 1, hdr.length).setFontWeight("bold").setBackground("#E8E6F0");
+    sh.getRange(5, 4, out.length + 1, 1).setNumberFormat("¥#,##0");
+  }
+  [130, 180, 80, 110, 90].forEach(function(w, i){ sh.setColumnWidth(i + 1, w); });
+  props.setProperty("PREORDER_SRC", srcKey);
+  props.setProperty("PREORDER_INFO", JSON.stringify({ file: f.getName(), at: now }));
+  return "事前物販を取り込みました（" + f.getName() + "、" + out.length + " 行）";
+}
+
+// 1時間ごとに新しい注文CSVがないか確認するトリガーを入れる（重複しないように一度消してから）
+function setupPreorderTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function(t){ if (t.getHandlerFunction() === "importStoresPreorder") ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("importStoresPreorder").timeBased().everyHours(1).create();
+}
+
+// 在庫・売上ページ用：事前物販の集計（シート「事前物販」から）
+function getPreorderData() {
+  var info = {};
+  try { info = JSON.parse(PropertiesService.getScriptProperties().getProperty("PREORDER_INFO") || "{}"); } catch (e) {}
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PREORDER_SHEET);
+  var items = [];
+  if (sh && sh.getLastRow() >= 5) {
+    sh.getRange(5, 1, sh.getLastRow() - 4, 5).getValues().forEach(function(r){
+      if (r[0] && r[0] !== "合計") items.push({ cast: String(r[0]), product: String(r[1]), qty: Number(r[2]) || 0, amount: Number(r[3]) || 0, unpaid: Number(r[4]) || 0 });
+    });
+  }
+  return { file: info.file || "", at: info.at || "", items: items,
+           casts: CONFIG.groups[0].casts.map(function(c){ return c.goodsName || c.name; }) };
+}
+
+// 在庫・売上ページの「読み込み直す」ボタン
+function reloadPreorderFromPage() {
+  var msg = importStoresPreorder(true);
+  return { msg: msg, preorder: getPreorderData() };
+}
+
 // 事前予約商品か（物販マスタの備考に「事前予約」、または商品コード P1〜P4 のように CONFIG で事前予約商品になっているもの）
 function isPreorderGoods(id, note) {
   if (String(note || "").indexOf("事前予約") !== -1) return true;
@@ -4514,6 +4616,7 @@ function getStockData() {
     daily: dOrder.map(function(k){ var d = daily[k]; delete d._ids; return d; }),
     goods: goods,
     sales: sales,
+    preorder: (function(){ try { return getPreorderData(); } catch (e) { return null; } })(),
     shows: CONFIG.shows.map(function(sh){
       var y = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy");
       var m = String(sh.dt).match(/^(\d{1,2})\/(\d{1,2}).*?(\d{1,2}):(\d{2})/);
