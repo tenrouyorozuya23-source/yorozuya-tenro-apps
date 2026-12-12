@@ -96,6 +96,11 @@ tr.tot td{font-weight:800;background:#FFF6CC}
     <label><input type="checkbox" id="fLow" onchange="render()">残りわずか・在庫なしだけ</label>
   </div>
   <div class="scroll"><table id="goods"></table></div>
+
+  <h2>事前物販（STORES 先行販売）</h2>
+  <div class="hint" id="preInfo"></div>
+  <div class="scroll"><table id="preorder"></table></div>
+  <div class="filters" style="margin-top:8px"><button id="preBtn" onclick="reloadPreorder()" style="font-size:14px;padding:8px 14px;border:1.5px solid var(--border);border-radius:8px;background:#fff;cursor:pointer">🔄 STORESの注文CSVを読み込み直す</button></div>
 </main>
 <div id="loading">読み込み中…</div>
 
@@ -109,9 +114,45 @@ function typeOf(name){ var i = name.indexOf("_"); return i === -1 ? name : name.
 function load(){
   document.getElementById("loading").style.display = "flex";
   google.script.run
-    .withSuccessHandler(function(d){ data = d; document.getElementById("loading").style.display = "none"; fillFilters(); fillShows(); render(); renderShow(); })
+    .withSuccessHandler(function(d){ data = d; document.getElementById("loading").style.display = "none"; fillFilters(); fillShows(); render(); renderShow(); renderPreorder(); })
     .withFailureHandler(function(e){ document.getElementById("loading").textContent = "読み込みエラー：" + e.message; })
     .getStockData();
+}
+
+// ---- 事前物販（STORES 先行販売）：全キャスト × 全商品の販売数 ----
+function renderPreorder(){
+  var p = data.preorder, tb = document.getElementById("preorder"), info = document.getElementById("preInfo");
+  if (!p || !p.items || !p.items.length) {
+    info.textContent = "まだ取り込まれていません。STORES の管理画面で注文CSV（order_….csv）を書き出し、Googleドライブに保存してから「読み込み直す」を押してください。";
+    tb.innerHTML = ""; return;
+  }
+  info.textContent = "データ元：" + p.file + "（取り込み " + p.at + "）／決済済みの注文の数。1時間ごとに新しいCSVを自動で確認します。";
+  var products = [], casts = (p.casts || []).slice(), cell = {}, amt = {}, unpaid = 0;
+  p.items.forEach(function(it){
+    if (products.indexOf(it.product) === -1) products.push(it.product);
+    if (casts.indexOf(it.cast) === -1) casts.push(it.cast);
+    cell[it.cast + "\t" + it.product] = (cell[it.cast + "\t" + it.product] || 0) + it.qty;
+    amt[it.cast] = (amt[it.cast] || 0) + it.amount;
+    unpaid += it.unpaid;
+  });
+  var colTot = {}, grandQ = 0, grandA = 0;
+  var head = "<tr><th>キャスト</th>" + products.map(function(x){ return "<th>" + esc(x) + "</th>"; }).join("") + "<th>合計数</th><th>金額</th></tr>";
+  var body = casts.map(function(c){
+    var tot = 0;
+    var tds = products.map(function(x){ var n = cell[c + "\t" + x] || 0; tot += n; colTot[x] = (colTot[x] || 0) + n; return '<td class="r"' + (n ? "" : ' style="color:#bbb"') + ">" + n + "</td>"; }).join("");
+    grandQ += tot; grandA += amt[c] || 0;
+    return '<tr><td class="name">' + esc(c) + "</td>" + tds + '<td class="r"><b>' + tot + '</b></td><td class="r">' + yen(amt[c]) + "</td></tr>";
+  }).join("");
+  var foot = '<tr style="background:#eef3f8;font-weight:bold"><td>合計</td>' + products.map(function(x){ return '<td class="r">' + (colTot[x] || 0) + "</td>"; }).join("") + '<td class="r">' + grandQ + '</td><td class="r">' + yen(grandA) + "</td></tr>";
+  tb.innerHTML = head + body + foot;
+  if (unpaid) info.textContent += "　未決済：" + unpaid + " 点（数に含めていません）";
+}
+function reloadPreorder(){
+  var b = document.getElementById("preBtn"); b.disabled = true; b.textContent = "読み込み中…";
+  google.script.run
+    .withSuccessHandler(function(r){ data.preorder = r.preorder; renderPreorder(); b.disabled = false; b.textContent = "🔄 STORESの注文CSVを読み込み直す"; alert(r.msg); })
+    .withFailureHandler(function(e){ b.disabled = false; b.textContent = "🔄 STORESの注文CSVを読み込み直す"; alert("読み込みエラー：" + e.message); })
+    .reloadPreorderFromPage();
 }
 
 function fillFilters(){
